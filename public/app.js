@@ -12,6 +12,7 @@ const CC = {
   PLUS: 55,
   UNDO: 56,
   LOOP: 58,
+  COPY: 60,
   LEFT: 62,
   RIGHT: 63,
   PLAY: 85,
@@ -25,7 +26,7 @@ const CC = {
   TRACK1: 43
 };
 
-const KNOB_LABELS = ['Mode', 'Length', 'Speed', 'Gate', 'Volume', 'Bass', 'Spread', 'Feel'];
+const KNOB_LABELS = ['Mode', 'Speed', 'Dir', 'Curve', 'Spread', 'Ramp', 'Feel', 'Seed'];
 const COLOUR_LABELS = ['SUS2', 'SUS4', 'DIM', 'AUG', '7', 'MAJ7', '6', 'ADD9'];
 const MOD_LABELS = ['-1', '+1', 'b9', '#9', 'ADD11', '#11', 'ADD13', 'b13'];
 const MAJOR_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
@@ -229,6 +230,7 @@ attachRotary(volWrap, volCap, delta => {
 // Build left hardware button bank
 const leftBank = document.getElementById('left-bank');
 const leftButtons = [
+  { label: 'Copy', cc: CC.COPY, wide: true },
   { label: 'Shift', cc: CC.SHIFT, wide: true, toggleShift: true },
   { label: 'Menu', cc: CC.MENU },
   { label: 'Back', cc: CC.BACK },
@@ -332,10 +334,10 @@ for (let displayRow = 3; displayRow >= 0; displayRow--) {
     } else if (displayRow === 2) {
       mainLabel = MOD_LABELS[col];
     } else if (displayRow === 1) {
-      mainLabel = `${ROOT_NAMES[col]}m`;
+      mainLabel = col === 7 ? 'SUB' : `${ROOT_NAMES[col]}m`;
       keyHint = MINOR_KEYS[col];
     } else {
-      mainLabel = ROOT_NAMES[col];
+      mainLabel = col === 7 ? 'SLASH' : ROOT_NAMES[col];
       keyHint = MAJOR_KEYS[col];
     }
 

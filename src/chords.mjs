@@ -100,7 +100,8 @@ const center = n => n.reduce((a, b) => a + b, 0) / n.length;
  */
 export function buildChord(pc, q, ext, opts = {}) {
     const oct = opts.oct || 0;
-    const iv = [...new Set([...QUAL[q], ...[...ext].map(e => EXT[e])])].sort((a, b) => a - b);
+    const baseIv = opts.quartal ? [0, 5, 10, 15] : QUAL[q];
+    const iv = [...new Set([...baseIv, ...[...ext].map(e => EXT[e])])].sort((a, b) => a - b);
     const base = iv.map(i => 60 + 12 * oct + pc + i);
     let v = opts.voicing || 0;
     if (opts.prev && opts.prev.length) {
@@ -118,7 +119,8 @@ export function buildChord(pc, q, ext, opts = {}) {
     }
     const notes = invert(base, v).filter(n => n >= 0 && n <= 127);
     const bass = 36 + 12 * Math.max(-1, Math.min(1, oct)) + (((pc % 12) + 12) % 12);
-    return { notes, bass, name: chordName(pc, q, ext), voicing: v };
+    const name = opts.quartal ? NAMES[((pc % 12) + 12) % 12] + '4th' : chordName(pc, q, ext);
+    return { notes, bass, name, voicing: v };
 }
 
 const pcOf = n => ((n % 12) + 12) % 12;
@@ -205,12 +207,119 @@ function pickColor(q, dominant, rnd) {
 
 /* Notes, bass and name of a stored chord {pc, q, ext, oct, voicing, open, bassDeg}. */
 export function renderChord(m) {
-    const c = buildChord(m.pc, m.q, new Set(m.ext || []), { oct: m.oct || 0, voicing: m.voicing || 0 });
+    const c = buildChord(m.pc, m.q, new Set(m.ext || []), { oct: m.oct || 0, voicing: m.voicing || 0, quartal: !!m.quartal });
     let notes = c.notes;
     if (m.open && notes.length > 2) notes = notes.map((n, i) => (i % 2 ? n + 12 : n)).filter(n => n <= 127).sort((a, b) => a - b);
-    const deg = QUAL[m.q][m.bassDeg || 0] || 0;
-    const bass = 36 + 12 * Math.max(-1, Math.min(1, m.oct || 0)) + pcOf(m.pc + deg);
-    return { ...m, notes, bass, name: c.name + (deg ? '/' + NAMES[pcOf(m.pc + deg)] : '') };
+    const targetPc = m.slashPc != null ? pcOf(m.slashPc) : pcOf(m.pc + (QUAL[m.q][m.bassDeg || 0] || 0));
+    const bass = 36 + 12 * Math.max(-1, Math.min(1, m.oct || 0)) + targetPc;
+    const showSlash = targetPc !== pcOf(m.pc);
+    return { ...m, notes, bass, name: c.name + (showSlash ? '/' + NAMES[targetPc] : '') };
+}
+
+export const SUB_MODES = [
+    'V/X', 'TRITONE SUB', 'ii/X', 'bVII/X', 'vii°7/X', 'IV/X', 'iv/X',
+    'REL MIN/MAJ', 'PARALLEL',
+    '+m3', '-m3', '+M3', '-M3',
+    'bII NEAP', 'bIII', 'bVI', 'bV TRITONE', 'AUG/#5', 'DIM7', 'QUARTAL',
+    'RAND DIAT', 'RAND JAZZ', 'RAND MEDIANT', 'RAND NEOSOUL', 'RAND REHARM', 'RAND ALL'
+];
+
+export const SLASH_MODES = [
+    'CYCLE', '3RD', '5TH', '7TH', '9TH', 'PEDAL I', 'PEDAL V', 'STEP DOWN', 'RANDOM'
+];
+
+const NEOSOUL_VOICINGS = [
+    m => ({ pc: pcOf(m.pc + 2), q: 'min', baseQ: 'min', ext: ['m7', '9'] }),              // ii9
+    m => ({ pc: pcOf(m.pc + 5), q: 'maj', baseQ: 'maj', ext: ['M7', '9', '#11'] }),       // Lydian IVmaj9#11
+    m => ({ pc: pcOf(m.pc + 8), q: 'maj', baseQ: 'maj', ext: ['M7', '9', '#11'] }),       // bVImaj9#11
+    m => ({ pc: pcOf(m.pc), q: 'min', baseQ: 'min', ext: ['m7', '9', '11'] }),            // m11
+    m => ({ pc: pcOf(m.pc + 9), q: 'min', baseQ: 'min', ext: ['m7', '9', '11'] }),        // vim11
+    m => ({ pc: pcOf(m.pc + 7), q: 'sus', baseQ: 'sus', ext: ['m7', '9'] }),              // V9sus4
+    m => ({ pc: pcOf(m.pc + 10), q: 'sus', baseQ: 'sus', ext: ['m7', '9'] }),             // bVII9sus4
+    m => ({ pc: pcOf(m.pc + 3), q: 'maj', baseQ: 'maj', ext: ['M7', '9'] }),              // bIIImaj9
+    m => ({ pc: pcOf(m.pc + 7), q: 'maj', baseQ: 'maj', ext: ['m7', '#9', 'b13'] }),      // V7#9b13
+    m => ({ pc: pcOf(m.pc + 1), q: 'maj', baseQ: 'maj', ext: ['m7', '#9', 'b13'] }),      // bII7#9b13
+    m => ({ pc: pcOf(m.pc), q: 'min', baseQ: 'min', ext: ['M7', '9'] }),                  // m(maj9)
+    m => ({ pc: pcOf(m.pc + 10), q: 'maj', baseQ: 'maj', ext: ['m7', '9', '13'] })        // bVII13
+];
+
+/* Apply a harmonic substitution / shift relative to chord descriptor m (pure, low CPU). */
+export function applySub(m, subIdx, keyRoot = 0, scale = MAJOR, pickVal = 0) {
+    const pc = pcOf(m.pc);
+    const ext = m.ext ? m.ext.slice() : [];
+    const r = Math.abs(pickVal) % 1000 / 1000;
+    const choose = arr => arr[Math.floor(r * arr.length) % arr.length];
+
+    let idx = subIdx;
+    if (idx === 21) idx = choose([0, 1, 2, 3, 4]);                     // RAND JAZZ
+    else if (idx === 22) idx = choose([9, 10, 11, 12]);                // RAND MEDIANT
+    else if (idx === 24) idx = choose([13, 14, 15, 16, 17, 18, 19]);   // RAND REHARM (pivot/color only)
+    else if (idx === 25) idx = choose([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]); // RAND ALL
+
+    if (idx === 23) { // RAND NEOSOUL
+        const ns = choose(NEOSOUL_VOICINGS)(m);
+        return { ...m, ...ns, quartal: false };
+    }
+    if (idx === 20) { // RAND DIAT (close in-key diatonic substitute)
+        const base = scale.length === 7 ? scale : MAJOR;
+        const cands = [2, 4, 5, 9].map(off => {
+            const np = pcOf(keyRoot + base[(base.indexOf(pcOf(pc - keyRoot)) + [1, 2, 3, 5][[2, 4, 5, 9].indexOf(off)] + 7) % 7]);
+            const dq = diatonicQuality(np - keyRoot, scale) || 'min';
+            return { pc: np, q: dq, baseQ: dq, ext };
+        }).filter(c => c.pc !== pc);
+        const picked = cands.length ? choose(cands) : { pc: pcOf(pc + 9), q: 'min', baseQ: 'min', ext };
+        return { ...m, ...picked, quartal: false };
+    }
+
+    switch (idx) {
+        case 0: return { ...m, pc: pcOf(pc + 7), q: 'maj', baseQ: 'maj', ext: ['m7'], quartal: false };          // V/X
+        case 1: return { ...m, pc: pcOf(pc + 1), q: 'maj', baseQ: 'maj', ext: ['m7'], quartal: false };          // TRITONE SUB (bII7)
+        case 2: return { ...m, pc: pcOf(pc + 2), q: 'min', baseQ: 'min', ext: ['m7'], quartal: false };          // ii/X
+        case 3: return { ...m, pc: pcOf(pc + 10), q: 'maj', baseQ: 'maj', ext: ['m7'], quartal: false };         // bVII/X
+        case 4: return { ...m, pc: pcOf(pc + 11), q: 'dim', baseQ: 'dim', ext: ['6'], quartal: false };          // vii°7/X
+        case 5: return { ...m, pc: pcOf(pc + 5), q: 'maj', baseQ: 'maj', ext, quartal: false };                  // IV/X
+        case 6: return { ...m, pc: pcOf(pc + 5), q: 'min', baseQ: 'min', ext, quartal: false };                  // iv/X
+        case 7: return (m.q === 'min' || m.q === 'dim')
+            ? { ...m, pc: pcOf(pc + 3), q: 'maj', baseQ: 'maj', ext, quartal: false }
+            : { ...m, pc: pcOf(pc + 9), q: 'min', baseQ: 'min', ext, quartal: false };                           // REL MIN/MAJ
+        case 8: return (m.q === 'min' || m.q === 'dim')
+            ? { ...m, pc, q: 'maj', baseQ: 'maj', ext, quartal: false }
+            : { ...m, pc, q: 'min', baseQ: 'min', ext, quartal: false };                                         // PARALLEL
+        case 9: return { ...m, pc: pcOf(pc + 3), quartal: false };                                               // +m3
+        case 10: return { ...m, pc: pcOf(pc + 9), quartal: false };                                              // -m3
+        case 11: return { ...m, pc: pcOf(pc + 4), quartal: false };                                              // +M3
+        case 12: return { ...m, pc: pcOf(pc + 8), quartal: false };                                              // -M3
+        case 13: return { ...m, pc: pcOf(pc + 1), q: 'maj', baseQ: 'maj', ext: ['M7'], quartal: false };         // bII NEAP
+        case 14: return { ...m, pc: pcOf(pc + 3), q: 'maj', baseQ: 'maj', ext: ['M7'], quartal: false };         // bIII
+        case 15: return { ...m, pc: pcOf(pc + 8), q: 'maj', baseQ: 'maj', ext: ['M7'], quartal: false };         // bVI
+        case 16: return { ...m, pc: pcOf(pc + 6), quartal: false };                                              // bV TRITONE
+        case 17: return { ...m, pc, q: 'aug', baseQ: 'aug', ext, quartal: false };                               // AUG/#5
+        case 18: return { ...m, pc, q: 'dim', baseQ: 'dim', ext: ['6'], quartal: false };                        // DIM7
+        case 19: return { ...m, pc, q: 'sus', baseQ: 'sus', ext: [], quartal: true };                            // QUARTAL
+        default: return { ...m };
+    }
+}
+
+/* Compute target slash bass pitch class (0..11) for a chord descriptor and slash mode. */
+export function slashBassPc(m, modeIdx, step, keyRoot = 0, pickVal = 0) {
+    const pc = pcOf(m.pc);
+    const tones = [...new Set([...(m.quartal ? [0, 5, 10, 15] : QUAL[m.q]), ...(m.ext || []).map(e => EXT[e])])].sort((a, b) => a - b);
+    const toneAt = idx => pcOf(pc + tones[idx % tones.length]);
+    switch (modeIdx) {
+        case 0: return toneAt(step);                                    // CYCLE: Root -> 3rd -> 5th -> 7th -> ...
+        case 1: return pcOf(pc + (QUAL[m.q][1] ?? 4));                  // 3RD
+        case 2: return pcOf(pc + (QUAL[m.q][2] ?? 7));                  // 5TH
+        case 3: return pcOf(pc + ((m.ext || []).includes('M7') ? 11 : 10)); // 7TH
+        case 4: return pcOf(pc + 2);                                    // 9TH / 2ND
+        case 5: return pcOf(keyRoot);                                   // PEDAL I
+        case 6: return pcOf(keyRoot + 7);                               // PEDAL V
+        case 7: return pcOf(pc - ((step % 12) || 1));                   // STEP DOWN
+        case 8: {                                                       // RANDOM
+            const pool = [toneAt(1), toneAt(2), toneAt(tones.length > 3 ? 3 : 0), pcOf(pc + 2), pcOf(keyRoot), pcOf(keyRoot + 7)];
+            return pool[Math.abs(pickVal) % pool.length];
+        }
+        default: return pc;
+    }
 }
 
 /* "1ST INV OPEN", for the screen. */

@@ -12,10 +12,10 @@ test('strum direction: up, down, and alternating', async () => {
     const strum = async () => { b.midi.length = 0; bloom.pad(0, 0); await bloom.run(120); bloom.pad(0, 0, false); await bloom.run(40); return onsOf(b).map(m => m.note); };
     const up = await strum();
     assert.deepEqual(up, [...up].sort((x, y) => x - y), 'up: low to high');
-    await shiftTurn(bloom, 5, 4);
+    bloom.turn(KNOB(3), 4); await bloom.run(50);
     const down = await strum();
     assert.deepEqual(down, [...up].reverse(), 'down: high to low');
-    await shiftTurn(bloom, 5, 4);
+    bloom.turn(KNOB(3), 4); await bloom.run(50);
     const a = await strum(), c = await strum();
     assert.notDeepEqual(a, c, 'alternate flips each strum');
 });
@@ -36,11 +36,11 @@ test('register keeps pad chords near its pitch', async () => {
     const bloom = await loadBloom({ key: 0, settings: { mode: 0, bass: false, sound: 0, smooth: false } });
     const { b } = bloom;
     const mean = async () => {
-        b.midi.length = 0; bloom.pad(0, 7); await bloom.run(40); bloom.pad(0, 7, false); await bloom.run(40);
+        b.midi.length = 0; bloom.pad(0, 0); await bloom.run(40); bloom.pad(0, 0, false); await bloom.run(40);
         const n = onsOf(b).map(m => m.note); return n.reduce((x, y) => x + y, 0) / n.length;
     };
-    await shiftTurn(bloom, 7, 4);
+    await shiftTurn(bloom, 5, 4);
     assert.ok(Math.abs(await mean() - 52) <= 6, 'LOW');
-    await shiftTurn(bloom, 7, 8);
+    await shiftTurn(bloom, 5, 8);
     assert.ok(Math.abs(await mean() - 67) <= 6, 'HIGH');
 });

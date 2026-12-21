@@ -17,11 +17,15 @@ const spoke = re => b.spoken.some(s => re.test(s));
 test('holding Menu shows the knob map, with Shift the Shift layer; letting go goes back', async () => {
     bloom.button(CC.MENU); await bloom.run(400);
     assert.match(bloom.text(), /KNOBS/);
-    assert.match(bloom.text(), /GATE 100%/);
-    bloom.button(CC.SHIFT); await bloom.run(50);
-    assert.match(bloom.text(), /SHIFT \+ KNOBS/);
     assert.match(bloom.text(), /DIR UP/);
     assert.match(bloom.text(), /CRV LINEAR/);
+    assert.match(bloom.text(), /RMP FLAT/);
+    assert.match(bloom.text(), /SEED #1/);
+    bloom.button(CC.SHIFT); await bloom.run(50);
+    assert.match(bloom.text(), /SHIFT \+ KNOBS/);
+    assert.match(bloom.text(), /GATE 100%/);
+    assert.match(bloom.text(), /MOV NORMAL/);
+    assert.match(bloom.text(), /BASS OFF/);
     bloom.button(CC.SHIFT, false); bloom.button(CC.MENU, false); await bloom.run(50);
     assert.doesNotMatch(bloom.text(), /KNOBS|SETTINGS/);
 });
@@ -74,28 +78,48 @@ test('a key change on Move takes over again', async () => {
     assert.doesNotMatch(bloom.text(), /\*/);
 });
 
-test('Shift + knob 3 moves the chord rows', async () => {
-    await shiftTurn(3, 4);
-    assert.ok(spoke(/^CHORD ROWS START ON, (A#|Bb)/), b.spoken.slice(-2).join(' / '));
-    await shiftTurn(3, -4);
-});
-
-test('Shift + knob 4 sets the sound: Hold keeps the chord ringing', async () => {
-    await shiftTurn(4, 8);
-    assert.ok(spoke(/^SOUND, HOLD/));
+test('Settings exposes Volume, Sound (Hold keeps chord ringing), and Chord Rows', async () => {
+    // Volume (index 5)
+    tap(CC.MENU); bloom.turn(CC.JOG, 5); tap(CC.JOG_CLICK); bloom.turn(CC.JOG, -2); await bloom.run(50);
+    assert.match(bloom.text(), /VOLUME/);
+    assert.match(bloom.text(), /90%/);
+    bloom.turn(CC.JOG, 2); tap(CC.JOG_CLICK);
+    // Sound (index 6): ON -> MUTED -> HOLD
+    bloom.turn(CC.JOG, 1); tap(CC.JOG_CLICK); bloom.turn(CC.JOG, 2); await bloom.run(50);
+    assert.match(bloom.text(), /HOLD/);
+    tap(CC.JOG_CLICK); tap(CC.MENU); await bloom.run(50);
     bloom.pad(0, 0); await bloom.run(40); bloom.pad(0, 0, false); await bloom.run(60);
     assert.ok(bloom.hanging().length > 0, 'still ringing');
     bloom.pad(0, 0); bloom.pad(0, 0, false); await bloom.run(60);
-    await shiftTurn(4, -8);
+    bloom.setting(6, -2); await bloom.run(50);
     assert.deepEqual(bloom.hanging(), []);
+    // Chord Rows (index 7)
+    tap(CC.MENU); bloom.turn(CC.JOG, 7); tap(CC.JOG_CLICK); bloom.turn(CC.JOG, 1); await bloom.run(50);
+    assert.match(bloom.text(), /CHORD ROWS/);
+    assert.match(bloom.text(), /CHORD ROWS \| (A#|Bb)/);
+    bloom.turn(CC.JOG, -1); tap(CC.JOG_CLICK); tap(CC.MENU); await bloom.run(50);
 });
 
-test('knob 4 is the gate, Shift + knob 8 sets the strum curve', async () => {
-    bloom.turn(KNOB(4), -4); await bloom.run(50);
-    assert.ok(spoke(/^GATE, 75%/), b.spoken.slice(-2).join(' / '));
+test('knob 4 is strum curve, knob 6 is strum ramp, knob 8 is seed, Shift + knob 4 is gate, Shift + knob 7 is strum movement, Shift + knob 8 is bass', async () => {
     bloom.turn(KNOB(4), 4); await bloom.run(50);
-    await shiftTurn(8, 8);
-    assert.ok(spoke(/^STRUM CURVE, (ACCEL|DECEL|S-CURVE|RANDOM)/), b.spoken.slice(-2).join(' / '));
-    await shiftTurn(8, -16);
-    assert.ok(spoke(/^STRUM CURVE, LINEAR/), b.spoken.slice(-2).join(' / '));
+    assert.ok(spoke(/^STRUM CURVE, ACCEL/), b.spoken.slice(-2).join(' / '));
+    bloom.turn(KNOB(4), -4); await bloom.run(50);
+    bloom.turn(KNOB(6), 4); await bloom.run(50);
+    assert.ok(spoke(/^STRUM RAMP, UP/), b.spoken.slice(-2).join(' / '));
+    bloom.turn(KNOB(6), -4); await bloom.run(50);
+    bloom.turn(KNOB(8), 3); await bloom.run(50);
+    assert.ok(spoke(/^SEED, #4/), b.spoken.slice(-2).join(' / '));
+    bloom.turn(KNOB(8), -3); await bloom.run(50);
+    await shiftTurn(4, -4);
+    assert.ok(spoke(/^GATE, 75%/), b.spoken.slice(-2).join(' / '));
+    await shiftTurn(4, 4);
+    await shiftTurn(7, 4);
+    assert.ok(spoke(/^STRUM MOVEMENT, ROUND/), b.spoken.slice(-2).join(' / '));
+    await shiftTurn(7, -4);
+    b.spoken.length = 0;
+    await shiftTurn(8, 4);
+    assert.ok(spoke(/NEEDS A CHANNEL|^BASS, ON/), b.spoken.slice(-2).join(' / '));
+    b.spoken.length = 0;
+    await shiftTurn(8, -4);
+    assert.ok(spoke(/^BASS, OFF/), b.spoken.slice(-2).join(' / '));
 });

@@ -7,7 +7,9 @@ const { b } = bloom;
 const bassSetting = dir => bloom.setting(1, dir);
 
 test('bass on the chord track says so', async () => {
-    globalThis.onMidiMessageInternal([0x90, 5, 127]);
+    bloom.button(CC.SHIFT);
+    globalThis.onMidiMessageInternal([0x90, 7, 127]);
+    bloom.button(CC.SHIFT, false);
     await bloom.run(10);
     assert.match(bloom.text(), /ON: CHORD TRACK/);
 });
