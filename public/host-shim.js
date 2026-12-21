@@ -220,7 +220,7 @@ class BloomSynth {
   }
 }
 
-export function createBloomHost({ canvas, onPadLED, onButtonLED, onStateChange, onAudioStateChange }) {
+export function createBloomHost({ canvas, onPadLED, onButtonLED, onStateChange, onAudioStateChange, onExit }) {
   const fs = createVirtualFS();
   const synth = new BloomSynth();
   synth.onAudioStateChange = onAudioStateChange;
@@ -367,6 +367,7 @@ export function createBloomHost({ canvas, onPadLED, onButtonLED, onStateChange, 
   globalThis.host_read_file = p => fs.read(p);
   globalThis.host_write_file = (p, c) => fs.write(p, c);
   globalThis.host_ensure_dir = () => true;
+  globalThis.host_exit_module = () => { onExit?.(); };
 
   globalThis.clear_screen = () => {
     ctx.fillStyle = '#03050a';

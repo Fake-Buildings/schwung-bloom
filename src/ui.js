@@ -26,7 +26,7 @@ const PAD0 = 68, STEP0 = 16;
 const CC_JOG = 14, CC_JOG_CLICK = 3, CC_KNOB1 = 71, CC_KNOB8 = 78;
 const CC_MENU = 50, CC_BACK = 51;
 const MENU_HOLD_MS = 250;
-const CC_SHIFT = 49, CC_DELETE = 119, CC_UNDO = 56, CC_LOOP = 58, CC_CAPTURE = 52, CC_COPY = 60;
+const CC_SHIFT = 49, CC_DELETE = 119, CC_UNDO = 56, CC_LOOP = 58, CC_CAPTURE = 52, CC_COPY = 60, CC_SAMPLE = 118;
 const REL_PAD = 96;
 const CC_DOWN = 54, CC_UP = 55, CC_LEFT = 62, CC_RIGHT = 63, CC_PLAY = 85, CC_REC = 86, CC_VOLUME = 79, CC_MUTE = 88;
 const OUT_PER_TICK = 6;
@@ -469,7 +469,11 @@ function perfFor(m) {
     return {
         mode: own('mode') ?? cfg.mode, rate: own('rate') ?? cfg.rate, strumMs: own('strumMs') ?? cfg.strumMs,
         spread: own('spread') ?? cfg.spread, feel: own('feel') ?? cfg.feel, bass: own('bassOn') ?? cfg.bass,
-        gate: own('gate') ?? cfg.gate, vol: (own('vol') ?? 100) * cfg.vol / 10000
+        gate: own('gate') ?? cfg.gate, vol: (own('vol') ?? 100) * cfg.vol / 10000,
+        strumDir: own('strumDir') ?? cfg.strumDir,
+        strumCurve: own('strumCurve') ?? cfg.strumCurve,
+        strumRamp: own('strumRamp') ?? cfg.strumRamp,
+        strumSeed: own('strumSeed') ?? cfg.strumSeed
     };
 }
 
@@ -495,14 +499,17 @@ function playNotes(pad, notes, vel, ch, spread, perf, opts = {}) {
     const syncStrum = spread && perf.mode === M_SYNC_STRUM;
     const strum = opts.forceStrum || (spread && (perf.mode === M_STRUM || perf.mode === M_STRUM2 || syncStrum));
     if (strum) {
-        let dirIdx = opts.dir != null ? opts.dir : cfg.strumDir;
+        let dirIdx = opts.dir != null ? opts.dir : (perf.strumDir ?? cfg.strumDir);
         if (dirIdx === 10) dirIdx = st.lastRandDir = pickOther(10, st.lastRandDir);
         const curveRandIdx = STRUM_CURVES.length - 1;
-        const curveIdx = cfg.strumCurve === curveRandIdx ? (st.lastRandCurve = pickOther(curveRandIdx, st.lastRandCurve)) : cfg.strumCurve;
+        const baseCurve = perf.strumCurve ?? cfg.strumCurve;
+        const curveIdx = baseCurve === curveRandIdx ? (st.lastRandCurve = pickOther(curveRandIdx, st.lastRandCurve)) : baseCurve;
         const rampRandIdx = STRUM_RAMPS.length - 1;
-        const rampIdx = cfg.strumRamp === rampRandIdx ? (st.lastRandRamp = pickOther(rampRandIdx, st.lastRandRamp)) : cfg.strumRamp;
+        const baseRamp = perf.strumRamp ?? cfg.strumRamp;
+        const rampIdx = baseRamp === rampRandIdx ? (st.lastRandRamp = pickOther(rampRandIdx, st.lastRandRamp)) : baseRamp;
         const altDown = dirIdx === 2 ? (st.strumDown = !st.strumDown) : dirIdx === 1;
-        const seed = (notes[0] || 0) * 131 + cfg.strumSeed * 31 + notes.length * 7;
+        const seedVal = perf.strumSeed ?? cfg.strumSeed;
+        const seed = (notes[0] || 0) * 131 + seedVal * 31 + notes.length * 7;
         const seq = orderStrumNotes(notes, dirIdx, cfg.strumMove, seed, altDown);
         if (opts.reverse) seq.reverse();
         const maxSpan = opts.maxSpanMs || 16000;
@@ -1987,9 +1994,21 @@ function playKnob(k, delta) {
 const STRUM_MS = [null]; for (let ms = 5; ms <= 150; ms += 5) STRUM_MS.push(ms); for (let ms = 175; ms <= 500; ms += 25) STRUM_MS.push(ms);
 const STEP_VOLS = []; for (let v = 5; v <= 100; v += 5) STEP_VOLS.push(v);
 
+const STEP_SEEDS = [null]; for (let sd = 1; sd <= 99; sd++) STEP_SEEDS.push(sd);
+
+function stepVol(s, delta) {
+    const m = st.mems[s];
+    const dir = knobSteps(4, delta, 1);
+    if (!dir) return;
+    const next = { ...m, vol: cycle(STEP_VOLS, m.vol ?? 100, dir) };
+    if (next.vol === 100) delete next.vol;
+    editMems(() => { st.mems[s] = next; });
+    soundChord(32 + s, next, memVel(next), perfFor(next));
+}
+
 function stepKnob(s, k, delta) {
     const m = st.mems[s], perf = perfFor(m);
-    const fine = k === 2 && !usesRate(perf) || k === 4;
+    const fine = (k === 2 && !usesRate(perf)) || k === 7;
     const dir = knobSteps(k, delta, fine ? 1 : 3);
     if (!dir) return;
     const own = key => (m[key] != null ? m[key] : null);
@@ -1998,12 +2017,12 @@ function stepKnob(s, k, delta) {
     else if (k === 1) next.beats = cycle([null, ...STEP_BEATS], own('beats'), dir);
     else if (k === 2 && usesRate(perf)) next.rate = cycle([null, ...RATES.map((_, i) => i)], own('rate'), dir);
     else if (k === 2) next.strumMs = cycle(STRUM_MS, own('strumMs'), dir);
-    else if (k === 3) next.gate = cycle([null, ...GATES], own('gate'), dir);
-    else if (k === 4) next.vol = cycle(STEP_VOLS, own('vol') ?? 100, dir);
-    else if (k === 5) next.bassOn = cycle([null, true, false], own('bassOn'), dir);
-    else if (k === 6) next.spread = cycle([null, ...SPREADS.map((_, i) => i)], own('spread'), dir);
-    else if (k === 7) next.feel = cycle([null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], own('feel'), dir);
-    for (const key of ['mode', 'beats', 'rate', 'strumMs', 'gate', 'bassOn', 'spread', 'feel']) if (next[key] === null) delete next[key];
+    else if (k === 3) next.strumDir = cycle([null, ...STRUM_DIRS.map((_, i) => i)], own('strumDir'), dir);
+    else if (k === 4) next.strumCurve = cycle([null, ...STRUM_CURVES.map((_, i) => i)], own('strumCurve'), dir);
+    else if (k === 5) next.strumRamp = cycle([null, ...STRUM_RAMPS.map((_, i) => i)], own('strumRamp'), dir);
+    else if (k === 6) next.feel = cycle([null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], own('feel'), dir);
+    else if (k === 7) next.strumSeed = cycle(STEP_SEEDS, own('strumSeed'), dir);
+    for (const key of ['mode', 'beats', 'rate', 'strumMs', 'strumDir', 'strumCurve', 'strumRamp', 'feel', 'strumSeed', 'gate', 'bassOn', 'spread']) if (next[key] === null) delete next[key];
     if (next.vol === 100) delete next.vol;
     editMems(() => { st.mems[s] = next; });
     soundChord(32 + s, next, memVel(next), perfFor(next));
@@ -2016,11 +2035,11 @@ function stepParams(m) {
         [SHORT_MODES[p.mode], has('mode')],
         [beatsLabel(memBeats(m)), has('beats')],
         ['SPD ' + speedLabel(p), usesRate(p) ? has('rate') : has('strumMs')],
-        ['GATE ' + Math.round(p.gate * 100) + '%', has('gate')],
-        ['VOL ' + (m.vol ?? 100) + '%', has('vol')],
-        ['BASS ' + (p.bass ? 'ON' : 'OFF'), has('bassOn')],
-        [spreadLabel(p), has('spread')],
-        ['FEEL ' + p.feel, has('feel')]
+        [('DIR ' + STRUM_DIRS[p.strumDir]).slice(0, 10), has('strumDir')],
+        [('CRV ' + STRUM_CURVES[p.strumCurve]).slice(0, 10), has('strumCurve')],
+        [('RMP ' + STRUM_RAMPS[p.strumRamp]).slice(0, 10), has('strumRamp')],
+        ['FEEL ' + p.feel, has('feel')],
+        ['SEED #' + p.strumSeed, has('strumSeed')]
     ];
 }
 
@@ -2420,10 +2439,11 @@ globalThis.onMidiMessageInternal = function (data) {
     else if (d1 === CC_PLAY && press && st.liveTake) stopLive();
     else if (d1 === CC_PLAY && press) playButton(st.shift);
     else if (d1 === CC_CAPTURE && press) generate(st.shift ? 8 : 4);
+    else if (d1 === CC_SAMPLE && press) exitBloom();
     else if (d1 === CC_REC && press) { if (st.liveTake) stopLive(); else if (st.shift) startBounce(); else startLive(); }
     else if (d1 === CC_LEFT || d1 === CC_RIGHT) { if (press) navigate(d1 === CC_RIGHT ? 1 : -1); else navigateUp(); }
     else if (d1 === CC_UP || d1 === CC_DOWN) { if (press) plusMinusDown(d1 === CC_UP ? 1 : -1); else plusMinusUp(); }
-    else if (d1 === CC_VOLUME && st.heldStep >= 0 && st.mems[st.heldStep]) stepKnob(st.heldStep, 4, decodeDelta(d2));
+    else if (d1 === CC_VOLUME && st.heldStep >= 0 && st.mems[st.heldStep]) stepVol(st.heldStep, decodeDelta(d2));
     else if (d1 === CC_JOG) {
         const d = decodeDelta(d2);
         if (d && st.settings && st.heldStep < 0) settingsWheel(Math.sign(d));
@@ -2450,6 +2470,12 @@ function restoreHomeTrack() {
     if (home < 0 || home > 3 || selectedTrack() === home) return;
     injectToMove([0x0b, 0xb0, CC_TRACK1 - home, 127]);
     injectToMove([0x0b, 0xb0, CC_TRACK1 - home, 0]);
+}
+
+function exitBloom() {
+    if (typeof host_exit_module === 'function') host_exit_module();
+    else if (typeof host_return_to_menu === 'function') host_return_to_menu();
+    else toast('EXIT', 'UNSUPPORTED');
 }
 
 globalThis.onUnload = function () {

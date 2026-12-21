@@ -40,20 +40,24 @@ test('Capture writes a progression to steps 1-4', async () => {
     assert.equal(saved.filter(Boolean).length, 4);
 });
 
-test('a held step takes its own gate and volume', async () => {
+test('a held step takes its own strum settings and volume', async () => {
     bloom.step(0); await bloom.run(10);
     assert.equal(b.volumeOwned, 1, 'Volume knob kept from Move while a step is held');
-    bloom.turn(CC.KNOB1 + 3, 9);                               // gate: DEFAULT -> 25% -> 50% -> 75%
-    bloom.turn(CC.KNOB1 + 4, -4);                              // volume 80%
-    bloom.turn(CC.KNOB1 + 5, 6);                               // bass: DEFAULT -> ON -> OFF
+    bloom.turn(CC.KNOB1 + 3, 3);                               // strumDir: DEFAULT -> UP (0)
+    bloom.turn(CC.KNOB1 + 4, 6);                               // strumCurve: DEFAULT -> LINEAR (0) -> ACCEL (1)
+    bloom.turn(CC.KNOB1 + 5, 6);                               // strumRamp: DEFAULT -> FLAT (0) -> UP (1)
+    bloom.turn(CC.KNOB1 + 7, 2);                               // strumSeed: DEFAULT -> #1 -> #2
+    bloom.turn(79, -4);                                        // dedicated Volume knob -> 80%
     await bloom.run(10);
     bloom.step(0, false); await bloom.run(1500);
     assert.equal(b.volumeOwned, 0, 'and handed back on release');
     const step = JSON.parse(Object.entries(b.files).find(([k]) => k.includes('/set-'))[1]).mems[0];
-    assert.equal(step.gate, 0.75);
+    assert.equal(step.strumDir, 0);
+    assert.equal(step.strumCurve, 1);
+    assert.equal(step.strumRamp, 1);
+    assert.equal(step.strumSeed, 2);
     assert.equal(step.vol, 80);
-    assert.equal(step.bassOn, false);
-    assert.equal(typeof step.bass, 'number', 'the bass note survives the bass setting');
+    assert.equal(typeof step.bass, 'number', 'the bass note survives the step edit');
 });
 
 test('Record lays chords on the chord track, then bass on the bass track', async () => {

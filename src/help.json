@@ -223,7 +223,9 @@
                 "Delete+chord pad:",
                 "stop a held chord.",
                 "Shift+Delete: all",
-                "notes off."
+                "notes off.",
+                "",
+                "Sample: close Bloom."
             ]
         },
         {

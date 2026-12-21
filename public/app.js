@@ -18,6 +18,7 @@ const CC = {
   PLAY: 85,
   REC: 86,
   MUTE: 88,
+  SAMPLE: 118,
   DELETE: 119,
   JOG: 14,
   JOG_CLICK: 3,
@@ -109,6 +110,9 @@ const host = createBloomHost({
   onAudioStateChange(state) {
     if (!audioStatus) return;
     audioStatus.textContent = state === 'running' ? 'Audio ready' : 'Click any pad or button to start audio';
+  },
+  onExit() {
+    if (audioStatus) audioStatus.textContent = 'Sample pressed — would close Bloom on Move';
   }
 });
 
@@ -234,7 +238,8 @@ const leftButtons = [
   { label: 'Shift', cc: CC.SHIFT, wide: true, toggleShift: true },
   { label: 'Menu', cc: CC.MENU },
   { label: 'Back', cc: CC.BACK },
-  { label: 'Capture', cc: CC.CAPTURE, wide: true },
+  { label: 'Capture', cc: CC.CAPTURE },
+  { label: 'Sample', cc: CC.SAMPLE },
   { label: 'Loop', cc: CC.LOOP },
   { label: 'Undo', cc: CC.UNDO },
   { label: 'Mute', cc: CC.MUTE },
