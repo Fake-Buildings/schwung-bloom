@@ -14,7 +14,9 @@ import { setLED, setButtonLED, decodeDelta, isNoiseMessage, invalidateLedCache }
 import { announce } from '/data/UserData/schwung/shared/screen_reader.mjs';
 import {
     NAMES, QUAL, EXT, MAJOR, scaleFor, padChord, makeProgression, renderChord, varyChord,
-    smoothVoicing, voicingLabel
+    smoothVoicing, voicingLabel,
+    STRUM_DIRS, STRUM_MOVES, STRUM_CURVES, STRUM_RAMPS, STRUM_SPREADS,
+    stackChordNotes, orderStrumNotes, curveOffset, rampFactor
 } from './chords.mjs';
 
 const PAD0 = 68, STEP0 = 16;
@@ -64,24 +66,33 @@ function applyTheme() {
     Object.assign(COL, colors);
     ledShown.fill(-1);
 }
-const MODES = ['CHORD', 'STRUM', 'STRUM 2OCT', 'SLOP', 'ARP UP', 'ARP UP/DN', 'PULSE'];
-const M_CHORD = 0, M_STRUM = 1, M_STRUM2 = 2, M_SLOP = 3, M_ARP = 4, M_ARP2 = 5, M_PULSE = 6;
-const RATES = [['1/4', 1], ['1/8', 0.5], ['1/8T', 1 / 3], ['1/16', 0.25]];
+const MODES = ['CHORD', 'STRUM', 'STRUM 2OCT', 'SLOP', 'ARP UP', 'ARP UP/DN', 'PULSE', 'SYNC STRUM'];
+const M_CHORD = 0, M_STRUM = 1, M_STRUM2 = 2, M_SLOP = 3, M_ARP = 4, M_ARP2 = 5, M_PULSE = 6, M_SYNC_STRUM = 7;
+const RATES = [
+    ['2 BAR', '2bar'], ['1 BAR', 'bar'], ['1/2', 2],
+    ['1/4', 1], ['1/4T', 2 / 3], ['1/8', 0.5], ['1/8T', 1 / 3],
+    ['1/16', 0.25], ['1/16T', 1 / 6]
+];
 const SOUNDS = ['ON', 'MUTED', 'HOLD'];
 const S_ON = 0, S_MUTED = 1, S_HOLD = 2;
-const SPREADS = ['CLOSE', 'OPEN', 'WIDE'];
+const SPREADS = STRUM_SPREADS;
 const OUTS = ['MOVE', 'MOVE + USB', 'USB'];
 const OUT_MOVE = 0, OUT_USB = 2;
 const STEP_BEATS = [1, 2, 3, 4, 6, 8, 12, 16];
 const KNOB_NAMES = ['PLAY MODE', 'STEP LENGTH', 'SPEED', 'GATE', 'VOLUME', 'BASS', 'SPREAD', 'FEEL'];
-const STRUM_DIRS = ['UP', 'DOWN', 'ALTERNATE'];
 const SWINGS = [50, 55, 60, 65, 70, 75];
 const REGISTERS = ['FREE', 'LOW', 'MID', 'HIGH'];
 const REGISTER_CENTRE = [0, 52, 60, 67];
-const SHORT_MODES = ['CHORD', 'STRUM', 'STRUM2', 'SLOP', 'ARP UP', 'ARP UD', 'PULSE'];
+const SHORT_MODES = ['CHORD', 'STRUM', 'STRUM2', 'SLOP', 'ARP UP', 'ARP UD', 'PULSE', 'SYNC'];
 const GATES = [0.25, 0.5, 0.75, 1];
 const TYPES = [['q', 'sus2', 'SUS2'], ['q', 'sus', 'SUS4'], ['q', 'dim', 'DIM'], ['q', 'aug', 'AUG'],
     ['e', 'm7', '7'], ['e', 'M7', 'MAJ7'], ['e', '6', '6'], ['e', '9', 'ADD9']];
+const MODS = [
+    ['tr', -1, '-1'], ['tr', 1, '+1'],
+    ['e', 'b9', 'b9', '9'], ['e', '#9', '#9', '9'],
+    ['e', '11', 'ADD11', '11'], ['e', '#11', '#11', '11'],
+    ['e', '13', 'ADD13', '13'], ['e', 'b13', 'b13', '13']
+];
 const PLAYER_PAD = 64;
 const STRIKES = [
     { label: 'PLAIN', ext: [] }, { label: 'SUS2', q: 'sus2', ext: [] }, { label: 'SUS4', q: 'sus', ext: [] }, { label: '6', ext: ['6'] },
@@ -90,9 +101,10 @@ const STRIKES = [
 
 /* Saved between sessions. */
 const cfg = {
-    v: SETTINGS_VERSION, mode: M_STRUM, strumMs: 35, rate: 1, bass: false, chordCh: 2, bassCh: 1,
+    v: SETTINGS_VERSION, mode: M_STRUM, strumMs: 35, rate: 5, bass: false, chordCh: 2, bassCh: 1,
     smooth: true, spread: 0, feel: 0, sound: S_ON, keyLock: true, vol: 100, beats: 0, strike: false, theme: 0, out: OUT_MOVE,
-    gate: 1, strumDir: 0, swing: 0, register: 0
+    gate: 1, strumDir: 0, swing: 0, register: 0,
+    strumMove: 0, strumCurve: 0, strumRamp: 0, strumSeed: 1
 };
 
 const st = {
@@ -126,6 +138,7 @@ const st = {
     menu: null,                 // {at, shown, used}: Menu held; the knob map shows after a moment
     settings: null,             // {i, edit}: the Settings list a tap on Menu opens
     strumDown: false,           // the last strum's direction, for ALTERNATE
+    lastRandDir: -1, lastRandCurve: -1, lastRandRamp: -1, lastRandSpread: -1,
     moveRoot: -1, moveScaleName: '', keyOwn: false, moveUnread: false,  // the Set's key, and whether Bloom overrides it
     inModes: [], selTrack: -1,  // per track: 'auto' | 'none' | channel 0-15, from the Set file
     controlQueue: [], controlAt: 0, echoes: [],
@@ -178,6 +191,10 @@ function loadState() {
     cfg.theme = clamp(cfg.theme, 0, THEMES.length - 1);
     if (!GATES.includes(cfg.gate)) cfg.gate = 1;
     cfg.strumDir = clamp(cfg.strumDir, 0, STRUM_DIRS.length - 1);
+    cfg.strumMove = clamp(cfg.strumMove, 0, STRUM_MOVES.length - 1);
+    cfg.strumCurve = clamp(cfg.strumCurve, 0, STRUM_CURVES.length - 1);
+    cfg.strumRamp = clamp(cfg.strumRamp, 0, STRUM_RAMPS.length - 1);
+    cfg.strumSeed = clamp(cfg.strumSeed, 1, 99);
     cfg.swing = clamp(cfg.swing, 0, SWINGS.length - 1);
     cfg.register = clamp(cfg.register, 0, REGISTERS.length - 1);
     if (cfg.beats && !STEP_BEATS.includes(cfg.beats)) cfg.beats = 0;
@@ -437,23 +454,64 @@ function perfFor(m) {
     };
 }
 
+function pickOther(count, last) {
+    if (count <= 1) return 0;
+    const n = Math.floor(Math.random() * (count - 1));
+    return last >= 0 && n >= last ? n + 1 : n;
+}
+
 function feelVel(vel, perf) {
     const v = vel * perf.vol;
     if (!perf.feel) return clamp(Math.round(v), 1, 127);
     const spread = perf.feel / 10;
-    return clamp(Math.round(v * (1 - spread * 0.35 + Math.random() * spread * 0.45)), 1, 127);
+    // Noticeable humanization: swings velocity down to ~35% and up to ~135% at max Feel.
+    const factor = 1 - spread * 0.62 + Math.random() * spread * 0.92;
+    return clamp(Math.round(v * factor), 1, 127);
 }
 
-/* Note-ons go through the queue so Strum and Slop can spread them out. */
-function playNotes(pad, notes, vel, ch, spread, perf) {
+/* Note-ons go through the queue so Strum (with direction, movement, curve, ramp) and Slop can spread them out. */
+function playNotes(pad, notes, vel, ch, spread, perf, opts = {}) {
     const now = Date.now();
     const list = st.sounding.get(pad) || [];
-    const strum = spread && (perf.mode === M_STRUM || perf.mode === M_STRUM2);
-    if (strum) st.strumDown = cfg.strumDir === 2 ? !st.strumDown : cfg.strumDir === 1;
-    notes.forEach((note, i) => {
+    const syncStrum = spread && perf.mode === M_SYNC_STRUM;
+    const strum = opts.forceStrum || (spread && (perf.mode === M_STRUM || perf.mode === M_STRUM2 || syncStrum));
+    if (strum) {
+        let dirIdx = opts.dir != null ? opts.dir : cfg.strumDir;
+        if (dirIdx === 10) dirIdx = st.lastRandDir = pickOther(10, st.lastRandDir);
+        const curveRandIdx = STRUM_CURVES.length - 1;
+        const curveIdx = cfg.strumCurve === curveRandIdx ? (st.lastRandCurve = pickOther(curveRandIdx, st.lastRandCurve)) : cfg.strumCurve;
+        const rampRandIdx = STRUM_RAMPS.length - 1;
+        const rampIdx = cfg.strumRamp === rampRandIdx ? (st.lastRandRamp = pickOther(rampRandIdx, st.lastRandRamp)) : cfg.strumRamp;
+        const altDown = dirIdx === 2 ? (st.strumDown = !st.strumDown) : dirIdx === 1;
+        const seed = (notes[0] || 0) * 131 + cfg.strumSeed * 31 + notes.length * 7;
+        const seq = orderStrumNotes(notes, dirIdx, cfg.strumMove, seed, altDown);
+        const maxSpan = opts.maxSpanMs || (syncStrum ? 16000 : 900);
+        const rawSpan = opts.spanMs != null ? opts.spanMs : (syncStrum ? stepMs(perf) : (seq.length - 1) * perf.strumMs);
+        const spanMs = Math.min(maxSpan, Math.max(0, rawSpan));
+        const velScale = opts.velScale != null ? opts.velScale : 1;
+        const jitterMax = perf.feel ? perf.feel * 2.5 : 0;
+        const isSplit = dirIdx === 9 && seq.length > 1;
+        const splitGap = isSplit ? (syncStrum ? Math.min(24, spanMs * 0.3) : 24) : 0;
+        seq.forEach((note, i) => {
+            let dt;
+            if (isSplit) {
+                dt = i === 0 ? 0 : Math.min(maxSpan, splitGap + curveOffset(i - 1, seq.length - 1, Math.max(0, spanMs - splitGap), curveIdx));
+            } else {
+                dt = curveOffset(i, seq.length, spanMs, curveIdx);
+            }
+            if (jitterMax && i > 0) dt = Math.max(0, dt + (Math.random() * 2 - 1) * jitterMax);
+            const ramped = vel * velScale * rampFactor(i, seq.length, rampIdx);
+            const v = feelVel(ramped, perf);
+            const entry = { ch, note, on: false };
+            st.queue.push({ at: now + dt, pad, ch, note, vel: v, entry });
+            list.push(entry);
+        });
+        st.sounding.set(pad, list);
+        return;
+    }
+    notes.forEach(note => {
         let dt = 0, v = feelVel(vel, perf);
-        if (strum) dt = (st.strumDown ? notes.length - 1 - i : i) * perf.strumMs;
-        else if (spread && perf.mode === M_SLOP) { dt = Math.random() * 45; v = clamp(Math.round(v * (0.75 + Math.random() * 0.4)), 1, 127); }
+        if (spread && perf.mode === M_SLOP) { dt = Math.random() * 45; v = clamp(Math.round(v * (0.75 + Math.random() * 0.4)), 1, 127); }
         const entry = { ch, note, on: false };
         st.queue.push({ at: now + dt, pad, ch, note, vel: v, entry });
         list.push(entry);
@@ -467,14 +525,22 @@ function flushQueue() {
     const due = st.queue.filter(e => e.at <= now);
     if (!due.length) return;
     st.queue = st.queue.filter(e => e.at > now);
-    due.forEach(e => { noteOn(e.ch, e.note, e.vel); e.entry.on = true; });
+    due.forEach(e => {
+        noteOn(e.ch, e.note, e.vel);
+        e.entry.on = true;
+    });
 }
 
 /* ---------- arp and pulse, on Move's tempo ---------- */
 
 function beatMs() { return 60000 / Math.max(20, st.tempo); }
-function stepMs(perf) { return beatMs() * RATES[perf.rate][1]; }
-function isArpMode(perf = cfg) { return perf.mode >= M_ARP; }
+function stepMs(perf) {
+    const r = RATES[perf.rate];
+    const beats = r[1] === 'bar' ? st.beatsPerBar : r[1] === '2bar' ? st.beatsPerBar * 2 : r[1];
+    return beatMs() * beats;
+}
+function isArpMode(perf = cfg) { return perf.mode >= M_ARP && perf.mode <= M_PULSE; }
+function usesRate(perf = cfg) { return isArpMode(perf) || perf.mode === M_SYNC_STRUM; }
 
 function arpNotes(notes, perf) {
     const out = [];
@@ -506,16 +572,17 @@ function tickArp() {
     const now = Date.now();
     if ((a.on.length || a.bassOn) && a.offAt && now >= a.offAt) arpOff(a);
     if (now < a.next) return;
-    arpOff(a);
     /* Swing lengthens every first step of a pair and shortens the second. */
     const sw = SWINGS[cfg.swing] / 100;
     const len = 2 * stepMs(a.perf) * (a.k++ % 2 ? 1 - sw : sw);
     if (a.perf.mode === M_PULSE) {
+        arpOff(a);
         a.on = a.base.slice();
         a.on.forEach(n => noteOn(a.ch, n, feelVel(a.vel, a.perf)));
         if (a.bass) { noteOn(a.bass.ch, a.bass.note, feelVel(a.vel, a.perf)); a.bassOn = true; }
         a.offAt = now + len * 0.55;
     } else {
+        arpOff(a);
         const n = a.notes[a.i % a.notes.length];
         noteOn(a.ch, n, feelVel(a.vel, a.perf));
         a.on = [n];
@@ -535,8 +602,19 @@ function tickArp() {
 function padInfo(row, col) { return padChord(st.keyRoot, st.scale, st.turn, row, col); }
 const pcOf = n => ((n % 12) + 12) % 12;
 
-/* Colours combine one per group: a quality (sus, dim, aug), a 7th or 6th, and add9. The newest wins its group. */
-const typeGroup = c => (TYPES[c][0] === 'q' ? 'q' : TYPES[c][1] === '9' ? '9' : '7');
+/*
+ * Modifiers combine one per group:
+ *   Row 3 (0..7):  'q' (sus, dim, aug), '7' (7th or 6th), '9' (add9)
+ *   Row 2 (8..15): 'tr' (-1/+1 semitone), '9' (b9/#9), '11' (add11/#11), '13' (add13/b13)
+ * The newest press wins its group.
+ */
+const typeGroup = c => {
+    if (c >= 8) {
+        const m = MODS[c - 8];
+        return m[0] === 'tr' ? 'tr' : m[3];
+    }
+    return TYPES[c][0] === 'q' ? 'q' : TYPES[c][1] === '9' ? '9' : '7';
+};
 const withType = (cols, col) => cols.filter(c => typeGroup(c) !== typeGroup(col)).concat(col);
 
 function activeTypes() {
@@ -545,21 +623,30 @@ function activeTypes() {
     return Object.values(last);
 }
 
-function heldTypeValues() {
+function heldTypeValues(basePc, baseQ) {
     const types = activeTypes();
-    const q = types.find(c => TYPES[c][0] === 'q');
+    const trId = types.find(c => c >= 8 && MODS[c - 8][0] === 'tr');
+    const pc = trId != null && basePc !== undefined ? basePc + MODS[trId - 8][1] : basePc;
+    const qType = types.find(c => c < 8 && TYPES[c][0] === 'q');
+    const ext = [];
+    for (const c of types) {
+        if (c < 8 && TYPES[c][0] === 'e') ext.push(TYPES[c][1]);
+        else if (c >= 8 && MODS[c - 8][0] === 'e') ext.push(MODS[c - 8][1]);
+    }
     return {
-        q: q != null ? TYPES[q][1] : null,
-        ext: types.filter(c => TYPES[c][0] === 'e').map(c => TYPES[c][1])
+        pc,
+        baseQ,
+        q: qType != null ? TYPES[qType][1] : baseQ,
+        ext: [...new Set(ext)]
     };
 }
 
-/* Open moves every other note up an octave; wide also lifts the top note again. */
+/* Spread / chord stacking voicings (close, open, wide, 2-oct, 3-oct, 4-oct harp, random). */
 function spreadNotes(notes, perf) {
-    if (perf.spread === 0 || isArpMode(perf)) return notes;
-    const out = notes.map((n, i) => (i % 2 ? n + 12 : n));
-    if (perf.spread === 2) out[out.length - 1] += 12;
-    return out.filter(n => n <= 127).sort((a, b) => a - b);
+    if (perf.spread === 0 || perf.mode === M_ARP || perf.mode === M_ARP2) return notes;
+    const randIdx = SPREADS.length - 1;
+    const sp = perf.spread === randIdx ? (st.lastRandSpread = pickOther(randIdx, st.lastRandSpread)) : perf.spread;
+    return stackChordNotes(notes, sp);
 }
 
 /* Sound a chord (from a chord pad, a step or the player) and make it the held chord. */
@@ -621,8 +708,8 @@ function playChordPad(i, vel) {
     const p = padInfo(i >> 3, i & 7);
     if (cfg.keyLock && !p.inKey) return;
     if (i !== st.rootPad) { st.stuckTypes = []; st.heldTypes = st.typesDown.slice(); }
-    const t = heldTypeValues();
-    const m = { pc: p.pc, baseQ: p.q, q: t.q || p.q, ext: t.ext, oct: st.oct, voicing: st.voicing, open: false, bassDeg: 0 };
+    const t = heldTypeValues(p.pc, p.q);
+    const m = { pc: t.pc, baseQ: t.baseQ, q: t.q, ext: t.ext, oct: st.oct, voicing: st.voicing, open: false, bassDeg: 0 };
     if (cfg.smooth && st.prev) m.voicing = smoothVoicing(m, st.prev);
     const c = renderInRegister(m);
     st.last = { ...c, vel: Math.max(vel, MIN_SAVED_VEL) };
@@ -653,9 +740,21 @@ function chordInKey(pc, q, ext) {
     return [...QUAL[q], ...ext.map(e => EXT[e])].every(i => st.scale.includes(pcOf(pc + i - st.keyRoot)));
 }
 
-function strikeShape(col) {
-    const v = STRIKES[col], q = st.sel.q === 'dim' && v.q ? 'dim' : (v.q || st.sel.q);
-    return { q, ext: v.ext };
+function strikeBase() {
+    if (!st.sel) return null;
+    const types = activeTypes();
+    const trId = types.find(c => c >= 8 && MODS[c - 8][0] === 'tr');
+    const pc = trId != null ? st.sel.pc + MODS[trId - 8][1] : st.sel.pc;
+    const baseExt = types.filter(c => c >= 8 && MODS[c - 8][0] === 'e').map(c => MODS[c - 8][1]);
+    return { pc, q: st.sel.q, baseExt };
+}
+
+function strikeShape(col, base = strikeBase()) {
+    const v = STRIKES[col], bq = base ? base.q : st.sel.q;
+    const q = bq === 'dim' && v.q ? 'dim' : (v.q || bq);
+    const hasNine = v.ext.includes('9');
+    const baseExt = (base ? base.baseExt : []).filter(e => !(hasNine && (e === 'b9' || e === '#9')));
+    return { q, ext: [...new Set([...baseExt, ...v.ext])] };
 }
 
 function pick(i) {
@@ -672,8 +771,9 @@ function pick(i) {
 function strike(i, vel) {
     if (!st.sel) { toast('PICK A CHORD', 'THEN STRIKE THE TOP ROW'); return; }
     if (st.latched && i === st.rootPad) { stopHeld(); return; }
-    const shape = strikeShape(i & 7);
-    const m = { pc: st.sel.pc, baseQ: st.sel.q, q: shape.q, ext: shape.ext, oct: st.oct, voicing: st.voicing, open: false, bassDeg: 0 };
+    const base = strikeBase();
+    const shape = strikeShape(i & 7, base);
+    const m = { pc: base.pc, baseQ: base.q, q: shape.q, ext: shape.ext, oct: st.oct, voicing: st.voicing, open: false, bassDeg: 0 };
     if (cfg.smooth && st.prev) m.voicing = smoothVoicing(m, st.prev);
     const c = renderInRegister(m);
     st.last = { ...c, vel: Math.max(vel, MIN_SAVED_VEL) };
@@ -1299,31 +1399,18 @@ function tickBounce() {
 function padDown(i, vel) {
     const row = i >> 3, col = i & 7;
     if (row === 3 && cfg.strike) { strike(i, vel); return; }
-    if (row === 3) {
-        st.typesDown = st.typesDown.filter(c => c !== col).concat(col);
-        /* Tapped while a chord is held (or ringing in Hold): the colour stays on it, tap again to take it off. */
-        if (st.rootDown && st.rootPad < 16) {
-            if (st.stuckTypes.includes(col)) {
-                st.stuckTypes = st.stuckTypes.filter(c => c !== col);
-                st.typesDown = st.typesDown.filter(c => c !== col);
-            } else st.stuckTypes = withType(st.stuckTypes, col);
-        } else st.heldTypes = st.heldTypes.filter(c => c !== col).concat(col);
+    if (row === 3 || row === 2) {
+        const id = row === 3 ? col : 8 + col;
+        st.typesDown = st.typesDown.filter(c => c !== id).concat(id);
+        /* Tapped while a chord is held (or ringing in Hold): the modifier stays on it, tap again to take it off. */
+        const canStick = st.rootDown && (st.rootPad < 16 || (cfg.strike && st.rootPad >= 24 && st.rootPad < 32));
+        if (canStick) {
+            if (st.stuckTypes.includes(id)) {
+                st.stuckTypes = st.stuckTypes.filter(c => c !== id);
+                st.typesDown = st.typesDown.filter(c => c !== id);
+            } else st.stuckTypes = withType(st.stuckTypes, id);
+        } else st.heldTypes = st.heldTypes.filter(c => c !== id).concat(id);
         replayHeld();
-        return;
-    }
-    if (row === 2) {
-        const tones = strumTones();
-        if (!tones.length) return;
-        const n = tones.length;
-        const note = tones[col % n] + 12 * Math.floor(col / n);
-        if (note <= 127) {
-            releasePad(i);
-            const ch = chordRoute().ch;
-            const entry = { ch, note, on: false };
-            st.queue.push({ at: 0, pad: i, ch, note, vel: feelVel(vel, perfFor(null)), entry });
-            st.sounding.set(i, [entry]);
-        }
-        st.dirty = true;
         return;
     }
     if (st.del) { stopHeld(); return; }
@@ -1333,10 +1420,11 @@ function padDown(i, vel) {
 function padUp(i) {
     const row = i >> 3, col = i & 7;
     if (row === 3 && cfg.strike) { releaseChord(i); return; }
-    if (row === 3) {
-        st.typesDown = st.typesDown.filter(c => c !== col);
-        if (!st.heldTypes.includes(col)) return;
-        st.heldTypes = st.heldTypes.filter(c => c !== col);
+    if (row === 3 || row === 2) {
+        const id = row === 3 ? col : 8 + col;
+        st.typesDown = st.typesDown.filter(c => c !== id);
+        if (!st.heldTypes.includes(id)) return;
+        st.heldTypes = st.heldTypes.filter(c => c !== id);
         if (st.rootDown && !st.latched) replayHeld();
         st.dirty = true;
         return;
@@ -1430,7 +1518,7 @@ function showBassSetup() {
 }
 
 function speedLabel(perf) {
-    if (isArpMode(perf)) return RATES[perf.rate][0];
+    if (usesRate(perf)) return RATES[perf.rate][0];
     return perf.mode === M_STRUM || perf.mode === M_STRUM2 ? perf.strumMs + ' MS' : '-';
 }
 
@@ -1474,7 +1562,7 @@ function cycle(options, cur, dir) {
  * that step). With Shift they set how the pads behave and add to the sound. Holding Menu shows
  * what the eight knobs do; tapping it opens Settings, for what is set once per Set.
  */
-const SHIFT_KNOB_NAMES = ['KEY', 'SCALE', 'CHORD ROWS', 'SOUND', 'STRUM DIRECTION', 'SWING', 'REGISTER', ''];
+const SHIFT_KNOB_NAMES = ['KEY', 'SCALE', 'CHORD ROWS', 'SOUND', 'STRUM DIRECTION', 'SWING', 'REGISTER', 'STRUM CURVE'];
 const SCALE_CHOICES = ['MAJOR', 'MINOR', 'DORIAN', 'MIXOLYDIAN', 'LYDIAN', 'PHRYGIAN', 'LOCRIAN', 'HARMONIC MINOR', 'MELODIC MINOR', 'HARMONIC MAJOR'];
 
 const freeKnob = k => st.shift && !SHIFT_KNOB_NAMES[k];
@@ -1489,7 +1577,7 @@ function knobValue(k) {
     switch (k) {
         case 0: return MODES[cfg.mode];
         case 1: return beatsLabel(memBeats(null));
-        case 2: return isArpMode() ? RATES[cfg.rate][0] + ' @ ' + Math.round(st.tempo) : cfg.strumMs + ' MS';
+        case 2: return usesRate() ? RATES[cfg.rate][0] + ' @ ' + Math.round(st.tempo) : cfg.strumMs + ' MS';
         case 3: return gateLabel(cfg.gate);
         case 4: return cfg.vol + '%';
         case 5: return !cfg.bass ? 'OFF' : 'ON: ' + bassTrackLabel();
@@ -1508,6 +1596,7 @@ function shiftValue(k) {
         case 4: return STRUM_DIRS[cfg.strumDir];
         case 5: return swingLabel();
         case 6: return REGISTERS[cfg.register];
+        case 7: return STRUM_CURVES[cfg.strumCurve];
     }
     return '';
 }
@@ -1519,8 +1608,8 @@ function knobMap() {
         return [
             ['KEY ' + NAMES[st.keyRoot], st.keyOwn], [scale.slice(0, 10), st.keyOwn],
             ['ROWS ' + NAMES[pcOf(padInfo(0, 0).pc)], st.turn !== 0], [SOUNDS[cfg.sound], cfg.sound !== S_ON],
-            ['STRUM ' + ['UP', 'DOWN', 'ALT'][cfg.strumDir], cfg.strumDir !== 0], ['SWING ' + swingLabel(), cfg.swing !== 0],
-            ['REG ' + REGISTERS[cfg.register], cfg.register !== 0], ['-', false]
+            ['DIR ' + STRUM_DIRS[cfg.strumDir], cfg.strumDir !== 0], ['SWING ' + swingLabel(), cfg.swing !== 0],
+            ['REG ' + REGISTERS[cfg.register], cfg.register !== 0], ['CRV ' + STRUM_CURVES[cfg.strumCurve], cfg.strumCurve !== 0]
         ];
     }
     const g = perfFor(null);
@@ -1567,6 +1656,7 @@ function shiftKnob(k, delta) {
     else if (k === 4) cfg.strumDir = clamp(cfg.strumDir + dir, 0, STRUM_DIRS.length - 1);
     else if (k === 5) cfg.swing = clamp(cfg.swing + dir, 0, SWINGS.length - 1);
     else if (k === 6) { cfg.register = clamp(cfg.register + dir, 0, REGISTERS.length - 1); replayHeld(); }
+    else if (k === 7) cfg.strumCurve = clamp(cfg.strumCurve + dir, 0, STRUM_CURVES.length - 1);
     cfg.dirtyAt = Date.now();
     toast(knobTitle(k), knobValue(k));
 }
@@ -1597,7 +1687,7 @@ function togglePlayStyle() {
 
 /* ---------- Settings: what is set once per Set, in a list Menu opens ---------- */
 
-const SETTINGS = ['CHORDS ON', 'BASS ON', 'MIDI OUT', 'PAD COLOURS', 'PLAY STYLE'];
+const SETTINGS = ['CHORDS ON', 'BASS ON', 'MIDI OUT', 'PAD COLOURS', 'PLAY STYLE', 'STRUM MOVE', 'STRUM RAMP', 'STRUM SEED'];
 
 function settingValue(i) {
     switch (i) {
@@ -1606,6 +1696,9 @@ function settingValue(i) {
         case 2: return OUTS[cfg.out];
         case 3: return THEMES[cfg.theme].name;
         case 4: return cfg.strike ? 'PICK' : 'TOUCH';
+        case 5: return STRUM_MOVES[cfg.strumMove];
+        case 6: return STRUM_RAMPS[cfg.strumRamp];
+        case 7: return '#' + cfg.strumSeed;
     }
     return '';
 }
@@ -1638,6 +1731,9 @@ function changeSetting(i, dir) {
         cfg.bassCh = cycle([-1, 0, 1, 2, 3].filter(t => t !== cfg.chordCh), bassOnChords() ? -1 : cfg.bassCh, dir);
         if (cfg.bass && bassRoute().needsSetup) showBassSetup();
     }
+    if (i === 5) cfg.strumMove = clamp(cfg.strumMove + dir, 0, STRUM_MOVES.length - 1);
+    if (i === 6) cfg.strumRamp = clamp(cfg.strumRamp + dir, 0, STRUM_RAMPS.length - 1);
+    if (i === 7) cfg.strumSeed = clamp(cfg.strumSeed + dir, 1, 99);
     cfg.dirtyAt = Date.now();
     st.dirty = true;
 }
@@ -1646,12 +1742,12 @@ function changeSetting(i, dir) {
 function refreshArp() {
     const a = st.arp;
     if (!a || a.pad >= 32) return;
-    a.perf = { ...a.perf, rate: cfg.rate, spread: cfg.spread };
+    a.perf = { ...a.perf, rate: cfg.rate, spread: cfg.spread, strumMs: cfg.strumMs, gate: cfg.gate, feel: cfg.feel };
     a.notes = arpNotes(a.base, a.perf);
 }
 
 function playKnob(k, delta) {
-    if (k === 2 && !isArpMode()) {
+    if (k === 2 && !usesRate()) {
         cfg.strumMs = clamp(cfg.strumMs + delta * 2, 5, 150);
     } else if (k === 4) {
         cfg.vol = clamp(cfg.vol + delta * 2, 0, 100);
@@ -1691,19 +1787,19 @@ const STEP_VOLS = []; for (let v = 5; v <= 100; v += 5) STEP_VOLS.push(v);
 
 function stepKnob(s, k, delta) {
     const m = st.mems[s], perf = perfFor(m);
-    const fine = k === 2 && !isArpMode(perf) || k === 4;
+    const fine = k === 2 && !usesRate(perf) || k === 4;
     const dir = knobSteps(k, delta, fine ? 1 : 3);
     if (!dir) return;
     const own = key => (m[key] != null ? m[key] : null);
     const next = { ...m };
-    if (k === 0) next.mode = cycle([null, 0, 1, 2, 3, 4, 5, 6], own('mode'), dir);
+    if (k === 0) next.mode = cycle([null, ...MODES.map((_, i) => i)], own('mode'), dir);
     else if (k === 1) next.beats = cycle([null, ...STEP_BEATS], own('beats'), dir);
-    else if (k === 2 && isArpMode(perf)) next.rate = cycle([null, 0, 1, 2, 3], own('rate'), dir);
+    else if (k === 2 && usesRate(perf)) next.rate = cycle([null, ...RATES.map((_, i) => i)], own('rate'), dir);
     else if (k === 2) next.strumMs = cycle(STRUM_MS, own('strumMs'), dir);
     else if (k === 3) next.gate = cycle([null, ...GATES], own('gate'), dir);
     else if (k === 4) next.vol = cycle(STEP_VOLS, own('vol') ?? 100, dir);
     else if (k === 5) next.bassOn = cycle([null, true, false], own('bassOn'), dir);
-    else if (k === 6) next.spread = cycle([null, 0, 1, 2], own('spread'), dir);
+    else if (k === 6) next.spread = cycle([null, ...SPREADS.map((_, i) => i)], own('spread'), dir);
     else if (k === 7) next.feel = cycle([null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], own('feel'), dir);
     for (const key of ['mode', 'beats', 'rate', 'strumMs', 'gate', 'bassOn', 'spread', 'feel']) if (next[key] === null) delete next[key];
     if (next.vol === 100) delete next.vol;
@@ -1717,7 +1813,7 @@ function stepParams(m) {
     return [
         [SHORT_MODES[p.mode], has('mode')],
         [beatsLabel(memBeats(m)), has('beats')],
-        ['SPD ' + speedLabel(p), isArpMode(p) ? has('rate') : has('strumMs')],
+        ['SPD ' + speedLabel(p), usesRate(p) ? has('rate') : has('strumMs')],
         ['GATE ' + Math.round(p.gate * 100) + '%', has('gate')],
         ['VOL ' + (m.vol ?? 100) + '%', has('vol')],
         ['BASS ' + (p.bass ? 'ON' : 'OFF'), has('bassOn')],
@@ -1781,7 +1877,7 @@ function playingStep() {
 function padColor(i) {
     const row = i >> 3, col = i & 7;
     if (row === 3) return cfg.strike ? strikeColor(i) : typeColor(col);
-    if (row === 2) return st.sounding.has(i) ? COL.white : (strumTones().length ? COL.grey : COL.off);
+    if (row === 2) return modColor(col);
     if (st.rootDown && i === st.rootPad) return COL.held;
     if (cfg.strike && st.sel && i === st.sel.pad) return COL.held;
     const p = padInfo(row, col);
@@ -1794,9 +1890,9 @@ function padColor(i) {
 function strikeColor(i) {
     if (st.rootDown && i === st.rootPad) return COL.held;
     if (!st.sel) return COL.vdviolet;
-    const col = i & 7, shape = strikeShape(col);
-    if (!chordInKey(st.sel.pc, shape.q, shape.ext)) return COL.clash;
-    return col === 0 ? COL.white : COL.violet;
+    const base = strikeBase(), shape = strikeShape(i & 7, base);
+    if (!chordInKey(base.pc, shape.q, shape.ext)) return COL.clash;
+    return (i & 7) === 0 ? COL.white : COL.violet;
 }
 
 /* Top row, touch and play: brighter while held; red when it would take the sounding chord out of key. */
@@ -1805,6 +1901,22 @@ function typeColor(col) {
     const held = activeTypes().includes(col);
     if (!st.rootDown || !st.cur || !st.cur.q || !QUAL[st.cur.q]) return held ? COL.violet : COL.vdviolet;
     const clash = !chordInKey(st.cur.pc, kind === 'q' ? val : st.cur.q, kind === 'e' ? [val] : []);
+    if (held) return clash ? COL.clash : COL.violet;
+    return clash ? COL.dclash : COL.dviolet;
+}
+
+/* Row 2 modifiers: brighter while held/stuck; red when it leaves the key. */
+function modColor(col) {
+    const id = 8 + col;
+    const [kind, val] = MODS[col];
+    const held = activeTypes().includes(id);
+    const ref = st.rootDown && st.rootPad < 16
+        ? padInfo(st.rootPad >> 3, st.rootPad & 7)
+        : (cfg.strike && st.sel ? st.sel : (st.rootDown ? st.cur : null));
+    if (!ref || !ref.q || !QUAL[ref.q]) return held ? COL.violet : COL.vdviolet;
+    const clash = kind === 'tr'
+        ? !chordInKey(ref.pc + val, ref.q, [])
+        : !chordInKey(ref.pc, ref.q, [val]);
     if (held) return clash ? COL.clash : COL.violet;
     return clash ? COL.dclash : COL.dviolet;
 }
@@ -1898,16 +2010,20 @@ function drawKnobMap() {
 
 function drawSettings() {
     const s = st.settings;
+    const win = 5;
+    const start = clamp(s.i - 2, 0, Math.max(0, SETTINGS.length - win));
     fill_rect(0, 0, 128, 11, 1);
     print(2, 2, 'SETTINGS', 0);
-    SETTINGS.forEach((name, i) => {
-        const y = 13 + i * 10, value = settingValue(i);
+    for (let row = 0; row < win && start + row < SETTINGS.length; row++) {
+        const i = start + row;
+        const name = SETTINGS[i];
+        const y = 13 + row * 10, value = settingValue(i);
         const vx = 127 - text_width(value);
-        if (i === s.i && !s.edit) { fill_rect(0, y - 1, 128, 10, 1); print(1, y, name, 0); print(vx, y, value, 0); return; }
+        if (i === s.i && !s.edit) { fill_rect(0, y - 1, 128, 10, 1); print(1, y, name, 0); print(vx, y, value, 0); continue; }
         print(1, y, (i === s.i ? '>' : '') + name, 1);
         if (i === s.i) { fill_rect(vx - 2, y - 1, 129 - vx, 10, 1); print(vx, y, value, 0); }
         else print(vx, y, value, 1);
-    });
+    }
 }
 
 function liveLabel(l) {
@@ -1945,7 +2061,7 @@ function draw() {
 
     const head = headline();
     const mode = cfg.sound === S_MUTED ? 'MUTED'
-        : (isArpMode() ? MODES[cfg.mode] + ' ' + RATES[cfg.rate][0] : MODES[cfg.mode] + (cfg.mode === M_STRUM ? ' ' + cfg.strumMs : ''))
+        : (usesRate() ? MODES[cfg.mode] + ' ' + RATES[cfg.rate][0] : MODES[cfg.mode] + (cfg.mode === M_STRUM ? ' ' + cfg.strumMs : ''))
           + (cfg.sound === S_HOLD ? ' H' : '');
     print(128 - text_width(mode), 0, mode, 1);
     const room = 124 - text_width(mode);
@@ -2110,4 +2226,51 @@ globalThis.onUnload = function () {
     delete cfg.dirtyAt;
     saveSettings();
     if (st.memsAt) saveMems();
+};
+
+/* Clean bridge for the browser Strum Engine panel (unused on Ableton Move). */
+globalThis.__bloomStrum = {
+    options: {
+        modes: MODES,
+        rates: RATES.map(r => r[0]),
+        dirs: STRUM_DIRS,
+        moves: STRUM_MOVES,
+        spreads: SPREADS,
+        curves: STRUM_CURVES,
+        ramps: STRUM_RAMPS
+    },
+    get: () => ({
+        mode: cfg.mode,
+        rate: cfg.rate,
+        strumMs: cfg.strumMs,
+        strumDir: cfg.strumDir,
+        strumMove: cfg.strumMove,
+        spread: cfg.spread,
+        strumCurve: cfg.strumCurve,
+        strumRamp: cfg.strumRamp,
+        feel: cfg.feel,
+        strumSeed: cfg.strumSeed
+    }),
+    set(patch) {
+        const prevMode = cfg.mode;
+        const prevSpread = cfg.spread;
+        if (patch.mode != null) cfg.mode = clamp(Number(patch.mode), 0, MODES.length - 1);
+        if (patch.rate != null) cfg.rate = clamp(Number(patch.rate), 0, RATES.length - 1);
+        if (patch.strumMs != null) cfg.strumMs = clamp(Number(patch.strumMs), 5, 150);
+        if (patch.strumDir != null) cfg.strumDir = clamp(Number(patch.strumDir), 0, STRUM_DIRS.length - 1);
+        if (patch.strumMove != null) cfg.strumMove = clamp(Number(patch.strumMove), 0, STRUM_MOVES.length - 1);
+        if (patch.spread != null) cfg.spread = clamp(Number(patch.spread), 0, SPREADS.length - 1);
+        if (patch.strumCurve != null) cfg.strumCurve = clamp(Number(patch.strumCurve), 0, STRUM_CURVES.length - 1);
+        if (patch.strumRamp != null) cfg.strumRamp = clamp(Number(patch.strumRamp), 0, STRUM_RAMPS.length - 1);
+        if (patch.feel != null) cfg.feel = clamp(Number(patch.feel), 0, 10);
+        if (patch.strumSeed != null) cfg.strumSeed = clamp(Number(patch.strumSeed), 1, 99);
+        cfg.dirtyAt = Date.now();
+        saveSettings();
+        if (st.arp) refreshArp();
+        if ((prevMode !== cfg.mode || prevSpread !== cfg.spread) && (st.rootDown || st.latched)) {
+            const l = st.latched; allNotesOff(); replayHeld(); st.latched = l;
+        }
+        st.dirty = true;
+        return globalThis.__bloomStrum.get();
+    }
 };

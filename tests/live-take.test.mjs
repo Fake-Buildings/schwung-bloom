@@ -28,8 +28,8 @@ test('Record takes what you play live onto the chord track; Record again stops',
     assert.match(bloom.text(), /REC LIVE T3/);
     b.midi.length = 0;
     bloom.pad(0, 0); await bloom.run(100);
-    for (let c = 0; c < 4; c++) { bloom.pad(2, c); await bloom.run(20); bloom.pad(2, c, false); }
-    assert.ok(b.midi.filter(m => m.on).length >= 7, 'chord and strums sent to Move');
+    for (const c of [2, 3, 6]) { bloom.pad(2, c); await bloom.run(25); bloom.pad(2, c, false); await bloom.run(20); }
+    assert.ok(b.midi.filter(m => m.on).length >= 7, 'chord and modifier changes sent to Move');
     bloom.button(CC.REC); await bloom.run(600);
     assert.equal(b.move.playing, false, 'Move stopped');
     assert.ok(b.spoken.some(s => s.startsWith('RECORDED')), 'said RECORDED: ' + b.spoken.slice(-3));

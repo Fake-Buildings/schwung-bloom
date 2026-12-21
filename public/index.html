@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bloom — Chord Instrument for Ableton Move</title>
+  <meta name="description" content="Interactive browser simulator running Bloom's real Schwung chord instrument and theory engine.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Gloock&family=Silkscreen&family=VT323&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Bloom</h1>
+      <span class="sub">Orchid-style chord instrument · Ableton Move + Schwung host</span>
+    </div>
+    <div class="toolbar">
+      <div class="ctl-group">
+        <label for="tempo-input">BPM</label>
+        <input id="tempo-input" type="number" min="60" max="180" value="120">
+      </div>
+      <div class="ctl-group">
+        <label for="gain-input">Audio</label>
+        <input id="gain-input" type="range" min="0" max="1" step="0.01" value="0.78">
+      </div>
+      <button id="mute-btn" class="action-btn" type="button">Audio On</button>
+      <button id="help-btn" class="action-btn" type="button">Help</button>
+      <button id="reset-btn" class="action-btn" type="button">Reset Set</button>
+    </div>
+  </header>
+
+  <main class="move-shell" aria-label="Bloom instrument surface">
+    <section class="hw-top">
+      <div class="oled-bezel">
+        <canvas id="oled" width="512" height="256" aria-label="Move OLED display"></canvas>
+      </div>
+      <div id="knobs-row" class="knobs-row"></div>
+      <div class="right-dials">
+        <div class="jog-group">
+          <div id="jog-wheel" class="jog-cap" title="Wheel: drag vertically, scroll, or click to press"></div>
+          <div class="jog-nudge">
+            <button id="jog-left" class="mini-btn" type="button" title="Wheel Left">&lsaquo;</button>
+            <button id="jog-click" class="mini-btn" type="button" title="Wheel Click">OK</button>
+            <button id="jog-right" class="mini-btn" type="button" title="Wheel Right">&rsaquo;</button>
+          </div>
+          <span class="knob-label">Wheel</span>
+        </div>
+        <div id="vol-knob" class="knob-wrap vol-wrap" title="Volume knob (drag vertically or scroll)">
+          <div class="knob-cap"></div>
+          <span class="knob-label">Vol</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="hw-mid">
+      <div id="left-bank" class="left-bank"></div>
+      <div id="track-col" class="track-col"></div>
+      <div id="pad-grid" class="pad-grid"></div>
+    </section>
+
+    <section class="hw-steps">
+      <div id="transport-strip" class="transport-strip"></div>
+      <div id="steps-grid" class="steps-grid"></div>
+    </section>
+  </main>
+
+  <section id="strum-panel" class="strum-panel" aria-label="Strum Engine controls">
+    <div class="strum-head">
+      <span class="strum-title">Strum Engine</span>
+    </div>
+    <div class="strum-grid">
+      <label class="sctl"><span>Mode</span><select id="s-mode"></select></label>
+      <label class="sctl"><span>Rate</span><select id="s-rate"></select></label>
+      <label class="sctl"><span>Direction</span><select id="s-dir"></select></label>
+      <label class="sctl"><span>Movement</span><select id="s-move"></select></label>
+      <label class="sctl"><span>Stacking</span><select id="s-spread"></select></label>
+      <label class="sctl"><span>Curve</span><select id="s-curve"></select></label>
+      <label class="sctl"><span>Vel Ramp</span><select id="s-ramp"></select></label>
+      <label class="sctl"><span>Span <b id="s-ms-val">35ms</b></span><input id="s-ms" type="range" min="5" max="150" step="1" value="35"></label>
+      <label class="sctl" title="Adds random per-note velocity variation and subtle strum timing humanization (0 = exact, 10 = very loose)"><span>Feel / Rand <b id="s-feel-val">0</b></span><input id="s-feel" type="range" min="0" max="10" step="1" value="0"></label>
+      <label class="sctl"><span>Seed <b id="s-seed-val">#1</b></span><input id="s-seed" type="range" min="1" max="99" step="1" value="1"></label>
+    </div>
+  </section>
+
+  <footer class="hint-bar">
+    <span>
+      Click pads to play, modify &amp; combine chords. Keyboard: <kbd>A</kbd>–<kbd>K</kbd> major, <kbd>Q</kbd>–<kbd>I</kbd> minor,
+      <kbd>1</kbd>–<kbd>8</kbd> top modifiers, <kbd>Space</kbd> play, <kbd>C</kbd> capture, <kbd>Shift</kbd> shift, <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> prev/next chord.
+    </span>
+    <span id="audio-status">Click any pad or button to start audio</span>
+  </footer>
+
+  <div id="help-backdrop" class="help-backdrop" hidden>
+    <div class="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <div class="help-header">
+        <h2 id="help-title">Bloom Guide</h2>
+        <button id="help-close" class="action-btn" type="button">Close</button>
+      </div>
+      <div id="help-grid" class="help-grid"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

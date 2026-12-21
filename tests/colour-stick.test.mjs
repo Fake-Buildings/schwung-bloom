@@ -10,18 +10,11 @@ const sounding = () => {
     for (const m of b.midi) on.set(m.note, m.on);
     return [...on].filter(([, v]) => v).map(([n]) => n % 12).sort((x, y) => x - y);
 };
-const strumPlate = async () => {
-    b.midi.length = 0;
-    for (let c = 0; c < 4; c++) { bloom.pad(2, c); await bloom.run(15); bloom.pad(2, c, false); await bloom.run(15); }
-    return [...new Set(b.midi.filter(m => m.on).map(m => m.note % 12))].sort((x, y) => x - y);
-};
-
-test('a colour tapped while holding a chord stays on it for strumming', async () => {
+test('a colour tapped while holding a chord stays on it', async () => {
     bloom.pad(0, 0); await bloom.run(40);
     bloom.pad(3, MAJ7); await bloom.run(30); bloom.pad(3, MAJ7, false); await bloom.run(40);
     assert.deepEqual(sounding(), [0, 4, 7, 11], 'Cmaj7 after the Maj7 pad is let go');
     assert.match(bloom.text(), /Cmaj7/);
-    assert.deepEqual(await strumPlate(), [0, 4, 7, 11], 'the strum plate plays Cmaj7');
 });
 
 test('a new 7th replaces the last, and tapping one again takes it off', async () => {
@@ -49,16 +42,9 @@ test('holding a colour before the chord still works as before', async () => {
     assert.deepEqual(bloom.hanging(), []);
 });
 
-test('the strum plate stays on the last chord after it is let go', async () => {
-    bloom.pad(0, 0); await bloom.run(40);
-    bloom.pad(3, MAJ7); bloom.pad(3, MAJ7, false); await bloom.run(30);
-    bloom.pad(0, 0, false); await bloom.run(200);
-    assert.deepEqual(await strumPlate(), [0, 4, 7, 11], 'Cmaj7 still on the plate');
-    assert.notEqual(bloom.padColor(2, 0), 0, 'the plate stays lit');
-    bloom.pad(0, 3); await bloom.run(40); bloom.pad(0, 3, false); await bloom.run(200);
-    assert.deepEqual(await strumPlate(), [0, 5, 9], 'then F');
-    await bloom.run(200);
-    assert.deepEqual(bloom.hanging(), []);
+test('row 2 modifier row stays lit as modifiers', async () => {
+    assert.notEqual(bloom.padColor(2, 0), 0, 'modifier pads are lit');
+    assert.notEqual(bloom.padColor(2, 3), 0, 'V7 pad is lit');
 });
 
 test('changing the colour keeps the velocity the chord was played with', async () => {

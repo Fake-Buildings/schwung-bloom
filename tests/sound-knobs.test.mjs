@@ -21,7 +21,7 @@ test('strum direction: up, down, and alternating', async () => {
 });
 
 test('swing makes arp steps long-short', async () => {
-    const bloom = await loadBloom({ key: 0, tempo: 120, settings: { mode: 4, rate: 1, bass: false, sound: 0 } });
+    const bloom = await loadBloom({ key: 0, tempo: 120, settings: { mode: 4, rate: 5, bass: false, sound: 0 } });
     const { b } = bloom;
     await shiftTurn(bloom, 6, 20);
     b.midi.length = 0;

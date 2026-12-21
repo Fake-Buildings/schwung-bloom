@@ -5,7 +5,10 @@
 
 export const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 export const QUAL = { maj: [0, 4, 7], min: [0, 3, 7], dim: [0, 3, 6], sus: [0, 5, 7], sus2: [0, 2, 7], aug: [0, 4, 8] };
-export const EXT = { '6': 9, 'm7': 10, 'M7': 11, '9': 14 };
+export const EXT = {
+    '6': 9, 'm7': 10, 'M7': 11, '9': 14,
+    'b9': 13, '#9': 15, '11': 17, '#11': 18, 'b13': 20, '13': 21
+};
 
 export const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 export const MINOR = [0, 2, 3, 5, 7, 8, 10];
@@ -41,6 +44,23 @@ export function chordName(root, q, ext) {
     else if (q === 'sus2') s = e7 ? '7sus2' : eM ? 'maj7sus2' : e6 ? '6sus2' : 'sus2';
     else if (q === 'sus') s = e7 && e9 ? '9sus4' : e7 ? '7sus4' : eM ? 'maj7sus4' : e9 ? 'sus4(add9)' : e6 ? '6sus4' : 'sus4';
     else s = e7 && e9 ? '9' : eM && e9 ? 'maj9' : e7 ? '7' : eM ? 'maj7' : e6 && e9 ? '6/9' : e6 ? '6' : e9 ? 'add9' : '';
+
+    const upper = ['b9', '#9', '11', '#11', 'b13', '13'].filter(h);
+    if (upper.length) {
+        const labels = upper.map(u => {
+            if (u === '11') return (e7 || eM) ? 'add11' : 'add11';
+            if (u === '13') return (e7 || eM) ? '13' : 'add13';
+            return u;
+        });
+        if (upper.length === 1) {
+            const l = labels[0];
+            s += (s.endsWith('7') || s.endsWith('9')) && (l === 'b9' || l === '#9' || l === '#11' || l === 'b13')
+                ? l
+                : '(' + l + ')';
+        } else {
+            s += '(' + labels.join(',') + ')';
+        }
+    }
     return NAMES[((root % 12) + 12) % 12] + s;
 }
 
@@ -221,4 +241,225 @@ export function varyChord(m, keyRoot, prevNotes, rnd = Math.random) {
         next.voicing = near + weighted(rnd, [[0, 5], [1, 2], [-1, 2]]);
     } else next.voicing = Math.floor(rnd() * 4) - 1;
     return renderChord(next);
+}
+
+/* ---------- CHORDimist-style strum engine helpers ---------- */
+
+export const STRUM_DIRS = ['UP', 'DOWN', 'ALT', 'UP-DN', 'DN-UP', 'IN-OUT', 'OUT-IN', 'PAIRS', 'SHUFFLE', 'SPLIT', 'RANDOM'];
+export const STRUM_MOVES = ['NORMAL', 'ROUND', 'WINDOW'];
+export const STRUM_CURVES = [
+    'LINEAR', 'ACCEL', 'DECEL', 'S-CURVE',
+    'BOUNCE', 'SKIP', 'WAVE', 'RIPPLE',
+    'PENDULUM', 'CASCADE', 'FLOAT', 'SPRING',
+    'BREATH', 'SPIRAL', 'RANDOM'
+];
+export const STRUM_RAMPS = [
+    'FLAT', 'UP', 'DOWN', 'ARCH', 'VALLEY',
+    'BOUNCE', 'SKIP', 'WAVE', 'RIPPLE',
+    'PENDULUM', 'CASCADE', 'FLOAT', 'SPRING',
+    'BREATH', 'SPIRAL', 'RANDOM'
+];
+export const STRUM_SPREADS = ['CLOSE', 'OPEN', 'WIDE', 'STACK 2', 'STACK 3', 'STACK 4', 'STACK 5', 'HARP 3', 'HARP 4', 'HARP 5', 'RANDOM'];
+
+/* Deterministic Mulberry32 PRNG for repeatable shuffled strums. */
+export function seedRand(seed) {
+    let a = (seed >>> 0) || 1;
+    return () => {
+        a |= 0; a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/*
+ * Spread / chord stacking voicings:
+ *   0  CLOSE    original notes
+ *   1  OPEN     alternating notes lifted +1 oct
+ *   2  WIDE     open + top note lifted again
+ *   3  STACK 2  two-octave stack
+ *   4  STACK 3  three-octave stack
+ *   5  STACK 4  four-octave stack
+ *   6  STACK 5  five-octave stack
+ *   7  HARP 3   open harp spread across 3 octaves
+ *   8  HARP 4   open harp spread across 4 octaves
+ *   9  HARP 5   open harp spread across 5 octaves
+ *   10 RANDOM   random choice each chord (handled in ui.js)
+ */
+export function stackChordNotes(notes, spread) {
+    const base = notes.slice().sort((a, b) => a - b);
+    if (!base.length || spread === 0) return base;
+    if (spread === 1) return base.map((n, i) => (i % 2 ? n + 12 : n)).filter(n => n <= 127).sort((a, b) => a - b);
+    if (spread === 2) {
+        const out = base.map((n, i) => (i % 2 ? n + 12 : n));
+        out[out.length - 1] += 12;
+        return out.filter(n => n <= 127).sort((a, b) => a - b);
+    }
+    if (spread >= 3 && spread <= 6) {
+        const octs = spread - 1; // 3->2, 4->3, 5->4, 6->5 octaves
+        const out = [];
+        for (let o = 0; o < octs; o++) {
+            base.forEach(n => { if (n + 12 * o <= 127) out.push(n + 12 * o); });
+        }
+        return [...new Set(out)].sort((a, b) => a - b);
+    }
+    // HARP 3/4/5 (7/8/9): lush open harp spread across 3, 4, or 5 octaves
+    const octs = spread === 7 ? 3 : spread === 9 ? 5 : 4;
+    const out = [];
+    for (let o = 0; o < octs; o++) {
+        base.forEach((n, i) => {
+            if (o === 0 && i === 1 && base.length >= 3) return; // open low fifth
+            const pitch = n + 12 * o;
+            if (pitch <= 127) out.push(pitch);
+        });
+    }
+    return [...new Set(out)].sort((a, b) => a - b);
+}
+
+/* Order notes by direction mode, then apply movement (normal, round-trip, sliding-window). */
+export function orderStrumNotes(notes, dirIdx = 0, moveIdx = 0, seed = 1, altDown = false) {
+    const sorted = notes.slice().sort((a, b) => a - b);
+    const n = sorted.length;
+    if (n <= 1) return sorted;
+
+    let seq;
+    switch (dirIdx) {
+        case 1: // DOWN
+            seq = sorted.slice().reverse();
+            break;
+        case 2: // ALT
+            seq = altDown ? sorted.slice().reverse() : sorted.slice();
+            break;
+        case 3: // UP-DN
+            seq = sorted.concat(sorted.slice(0, -1).reverse());
+            break;
+        case 4: // DN-UP
+            seq = sorted.slice().reverse().concat(sorted.slice(1));
+            break;
+        case 5: { // IN-OUT
+            seq = [];
+            const mid = Math.floor((n - 1) / 2);
+            let l = mid, r = mid + 1;
+            while (l >= 0 || r < n) {
+                if (l >= 0) seq.push(sorted[l--]);
+                if (r < n) seq.push(sorted[r++]);
+            }
+            break;
+        }
+        case 6: { // OUT-IN
+            seq = [];
+            let l = 0, r = n - 1;
+            while (l <= r) {
+                seq.push(sorted[l++]);
+                if (l <= r) seq.push(sorted[r--]);
+            }
+            break;
+        }
+        case 7: { // PAIRS (alternate pair order: [0,1, 3,2, 4,5, 7,6...])
+            seq = [];
+            for (let i = 0; i < n; i += 2) {
+                const pairIdx = i >> 1;
+                if (i + 1 < n) {
+                    if (pairIdx % 2 === 1) seq.push(sorted[i + 1], sorted[i]);
+                    else seq.push(sorted[i], sorted[i + 1]);
+                } else seq.push(sorted[i]);
+            }
+            break;
+        }
+        case 8: { // SHUFFLE (deterministic seeded Fisher-Yates)
+            seq = sorted.slice();
+            const rnd = seedRand(seed);
+            for (let i = seq.length - 1; i > 0; i--) {
+                const j = Math.floor(rnd() * (i + 1));
+                const tmp = seq[i]; seq[i] = seq[j]; seq[j] = tmp;
+            }
+            break;
+        }
+        case 9: // SPLIT (BASS+UP: bass note anchored first, upper voices roll up)
+            seq = sorted.slice();
+            break;
+        default: // UP (0)
+            seq = sorted.slice();
+            break;
+    }
+
+    if (moveIdx === 1 && seq.length > 2) {
+        // ROUND (round-trip without duplicating turnaround notes)
+        seq = seq.concat(seq.slice(1, -1).reverse());
+    } else if (moveIdx === 2 && seq.length >= 3) {
+        // WINDOW (sliding 3-note overlapping window)
+        const win = [];
+        for (let i = 0; i <= seq.length - 3; i++) {
+            win.push(seq[i], seq[i + 1], seq[i + 2]);
+        }
+        seq = win;
+    }
+    return seq;
+}
+
+/* Timing offset in ms shaped by curve (0..13 monotonic physical curves; 14 = RANDOM handled in ui.js). */
+export function curveOffset(i, total, spanMs, curveIdx = 0) {
+    if (total <= 1 || spanMs <= 0) return 0;
+    const t = i / (total - 1);
+    let eased = t;
+    switch (curveIdx) {
+        case 1: eased = t * t; break;                                                // ACCEL
+        case 2: eased = 1 - (1 - t) * (1 - t); break;                                // DECEL
+        case 3: eased = t * t * (3 - 2 * t); break;                                  // S-CURVE
+        case 4: {                                                                    // BOUNCE (damped bouncing ball)
+            const r = 0.68;
+            eased = (1 - Math.pow(r, i)) / (1 - Math.pow(r, total - 1));
+            break;
+        }
+        case 5: {                                                                    // SKIP (reverse bounce / opening gaps)
+            const r = 0.68;
+            const rn = Math.pow(r, total - 1);
+            eased = (Math.pow(r, total - 1 - i) - rn) / (1 - rn);
+            break;
+        }
+        case 6: eased = t + 0.13 * Math.sin(2 * Math.PI * t); break;                 // WAVE (single sine swell)
+        case 7: eased = t + 0.065 * Math.sin(4 * Math.PI * t); break;                // RIPPLE (two wave cycles)
+        case 8: eased = 0.5 * (1 - Math.cos(Math.PI * t)); break;                    // PENDULUM (harmonic swing)
+        case 9: eased = t * t * t; break;                                            // CASCADE (cubic free-fall)
+        case 10: eased = 1 - Math.pow(1 - t, 3); break;                              // FLOAT (zero-gravity decel)
+        case 11: {                                                                   // SPRING (quick snap, damped settle)
+            const b = (1 - Math.exp(-4.2 * t)) / (1 - Math.exp(-4.2));
+            eased = b + 0.045 * Math.exp(-3 * t) * Math.sin(4 * Math.PI * t);
+            break;
+        }
+        case 12: eased = t - 0.068 * Math.sin(4 * Math.PI * t); break;               // BREATH (two-pulse inhale/exhale)
+        case 13: {                                                                   // SPIRAL (organic golden-ish expansion)
+            const g = 1.25;
+            eased = (Math.pow(g, i) - 1) / (Math.pow(g, total - 1) - 1);
+            break;
+        }
+        default: eased = t; break;                                                   // LINEAR
+    }
+    return Math.max(0, Math.min(1, eased)) * spanMs;
+}
+
+/* Velocity multiplier shaped by ramp (0..14 organic physical curves; 15 = RANDOM handled in ui.js). */
+export function rampFactor(i, total, rampIdx = 0) {
+    if (total <= 1 || rampIdx === 0) return 1;
+    const t = i / (total - 1);
+    switch (rampIdx) {
+        case 1: return 0.65 + 0.35 * t;                                                    // UP
+        case 2: return 1.0 - 0.35 * t;                                                     // DOWN
+        case 3: return 0.68 + 0.32 * Math.sin(t * Math.PI);                                // ARCH
+        case 4: return 1.0 - 0.32 * Math.sin(t * Math.PI);                                 // VALLEY
+        case 5: return 1.0 - 0.45 * curveOffset(i, total, 1, 4);                           // BOUNCE (fading energy)
+        case 6: return 0.55 + 0.45 * curveOffset(i, total, 1, 5);                          // SKIP (rising energy)
+        case 7: return 0.77 + 0.23 * Math.sin(2 * Math.PI * t);                            // WAVE (single dynamic swell)
+        case 8: return 0.77 + 0.23 * Math.sin(4 * Math.PI * t);                            // RIPPLE (two wave crests)
+        case 9: return 0.55 + 0.45 * curveOffset(i, total, 1, 8);                          // PENDULUM (weighted crescendo)
+        case 10: return 0.55 + 0.45 * curveOffset(i, total, 1, 9);                         // CASCADE (surging swell)
+        case 11: return 1.0 - 0.45 * curveOffset(i, total, 1, 10);                         // FLOAT (drifting fade)
+        case 12: {                                                                         // SPRING (damped elastic bounce)
+            const s = 1 - Math.exp(-3.5 * t) * Math.cos(3.5 * Math.PI * t);
+            return Math.max(0.45, Math.min(1.0, 0.55 + 0.38 * s));
+        }
+        case 13: return 0.77 - 0.23 * Math.cos(4 * Math.PI * t);                           // BREATH (two inhale-exhale swells)
+        case 14: return 0.55 + 0.45 * curveOffset(i, total, 1, 13);                        // SPIRAL (expanding crescendo)
+        default: return 1;                                                                 // FLAT
+    }
 }

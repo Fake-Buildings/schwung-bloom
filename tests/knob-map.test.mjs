@@ -20,7 +20,8 @@ test('holding Menu shows the knob map, with Shift the Shift layer; letting go go
     assert.match(bloom.text(), /GATE 100%/);
     bloom.button(CC.SHIFT); await bloom.run(50);
     assert.match(bloom.text(), /SHIFT \+ KNOBS/);
-    assert.match(bloom.text(), /STRUM UP/);
+    assert.match(bloom.text(), /DIR UP/);
+    assert.match(bloom.text(), /CRV LINEAR/);
     bloom.button(CC.SHIFT, false); bloom.button(CC.MENU, false); await bloom.run(50);
     assert.doesNotMatch(bloom.text(), /KNOBS|SETTINGS/);
 });
@@ -89,11 +90,12 @@ test('Shift + knob 4 sets the sound: Hold keeps the chord ringing', async () => 
     assert.deepEqual(bloom.hanging(), []);
 });
 
-test('knob 4 is the gate, Shift + knob 8 is free', async () => {
+test('knob 4 is the gate, Shift + knob 8 sets the strum curve', async () => {
     bloom.turn(KNOB(4), -4); await bloom.run(50);
     assert.ok(spoke(/^GATE, 75%/), b.spoken.slice(-2).join(' / '));
     bloom.turn(KNOB(4), 4); await bloom.run(50);
-    const n = b.spoken.length;
     await shiftTurn(8, 8);
-    assert.equal(b.spoken.length, n);
+    assert.ok(spoke(/^STRUM CURVE, (ACCEL|DECEL|S-CURVE|RANDOM)/), b.spoken.slice(-2).join(' / '));
+    await shiftTurn(8, -16);
+    assert.ok(spoke(/^STRUM CURVE, LINEAR/), b.spoken.slice(-2).join(' / '));
 });
