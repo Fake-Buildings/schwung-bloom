@@ -8,7 +8,7 @@ const KNOB = k => CC.KNOB1 + k - 1;
 const copyTurn = async (bloom, k, detents) => {
     bloom.button(CC_COPY);
     bloom.turn(KNOB(k), detents);
-    bloom.button(CC_COPY, false);
+    bloom.button(CC_COPY);
     await bloom.run(80);
 };
 

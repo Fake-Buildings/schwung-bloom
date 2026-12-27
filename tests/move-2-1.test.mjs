@@ -23,7 +23,7 @@ test('Play starts, stops and restarts although Schwung echoes the press back', a
 test('Shift+Record selects the chord track even when Schwung says it is selected, and starts Move itself when Record only arms', async () => {
     b.move.selected = 3;
     b.controls.length = 0; b.midi.length = 0;
-    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT, false);
+    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT);
     await until(/RECORDED|DID NOT/);
     assert.ok(b.spoken.some(s => s.startsWith('RECORDED')), b.spoken.slice(-2).join(' / '));
     const firstRec = b.controls.indexOf(86);

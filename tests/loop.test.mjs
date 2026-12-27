@@ -7,7 +7,7 @@ const { b } = bloom;
 const BAR = 500;
 
 test('a new Loop range waits for the next bar, like a clip launch', async () => {
-    bloom.button(CC.SHIFT); bloom.button(CC.CAPTURE); bloom.button(CC.SHIFT, false); await bloom.run(100);
+    bloom.button(CC.SHIFT); bloom.button(CC.CAPTURE); bloom.button(CC.SHIFT); await bloom.run(100);
     bloom.button(CC.PLAY); await bloom.run(100);
     bloom.button(CC.PLAY); await bloom.run(BAR + 250);
     assert.equal(b.move.playing, true);

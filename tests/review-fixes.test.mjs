@@ -6,7 +6,7 @@ import { voicingLabel } from '../src/chords.mjs';
 const bloom = await loadBloom({ tempo: 480, settings: { mode: 0, bass: false, chordCh: 2, sound: 0 } });
 const { b } = bloom;
 const tap = async (cc, ms = 30) => { bloom.button(cc); bloom.button(cc, false); await bloom.run(ms); };
-const save = async s => { bloom.pad(0, 0); await bloom.run(30); bloom.pad(0, 0, false); bloom.button(CC.SHIFT); bloom.step(s); bloom.step(s, false); bloom.button(CC.SHIFT, false); await bloom.run(50); };
+const save = async s => { bloom.pad(0, 0); await bloom.run(30); bloom.pad(0, 0, false); bloom.button(CC.SHIFT); bloom.step(s); bloom.step(s, false); bloom.button(CC.SHIFT); await bloom.run(50); };
 
 test('Delete + track button does not leave Delete stuck', async () => {
     await save(0);
@@ -33,7 +33,7 @@ test('Capture keeps steps past the ones it writes and loops just its chords', as
 
 test('a step held when Shift+Record starts is let go, and the chords still record', async () => {
     bloom.step(0); await bloom.run(30);
-    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT, false);
+    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT);
     bloom.step(0, false);
     b.midi.length = 0;
     const t = Date.now();

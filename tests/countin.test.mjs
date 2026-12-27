@@ -8,10 +8,10 @@ const { b } = bloom;
 
 test('with count-in, recording starts the chords a bar after Move starts', async () => {
     bloom.button(CC.CAPTURE); await bloom.run(50);
-    bloom.button(CC.SHIFT); bloom.button(CC.DELETE); bloom.button(CC.DELETE, false); bloom.button(CC.SHIFT, false);
+    bloom.button(CC.SHIFT); bloom.button(CC.DELETE); bloom.button(CC.DELETE, false); bloom.button(CC.SHIFT);
     await bloom.run(50);
     b.midi.length = 0;
-    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT, false);
+    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT);
     const start = Date.now();
     while (Date.now() - start < 8000 && !b.spoken.some(s => s.startsWith('RECORDED'))) await bloom.run(20);
     const first = b.midi.find(m => m.on && m.note >= 48);

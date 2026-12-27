@@ -38,6 +38,7 @@ const padEls = new Map();
 const stepEls = new Map();
 const buttonEls = new Map();
 const trackEls = new Map();
+const knobLedEls = new Map();
 
 function isLightColor(hex) {
   if (!hex) return false;
@@ -74,6 +75,14 @@ function paintButton(cc, colorIdx) {
       dot.style.background = hex || '#171a20';
       dot.style.boxShadow = hex ? `0 0 10px ${hex}` : '';
     }
+    return;
+  }
+  if (cc >= CC.KNOB1 && cc < CC.KNOB1 + 8) {
+    const led = knobLedEls.get(cc);
+    if (!led) return;
+    led.style.background = hex || '#171a20';
+    led.style.borderColor = hex || '#353b47';
+    led.style.boxShadow = hex ? `0 0 10px ${hex}, 0 0 3px ${hex}` : '';
     return;
   }
   const el = buttonEls.get(cc);
@@ -190,11 +199,14 @@ for (let i = 0; i < 8; i++) {
   wrap.title = `Knob ${i + 1}: ${KNOB_LABELS[i]} (drag vertically or scroll)`;
   const cap = document.createElement('div');
   cap.className = 'knob-cap';
+  const led = document.createElement('span');
+  led.className = 'knob-led';
   const lbl = document.createElement('span');
   lbl.className = 'knob-label';
   lbl.textContent = KNOB_LABELS[i];
-  wrap.append(cap, lbl);
+  wrap.append(cap, led, lbl);
   knobsRow.appendChild(wrap);
+  knobLedEls.set(CC.KNOB1 + i, led);
 
   attachRotary(wrap, cap, delta => {
     knobAngles[i] = Math.max(-135, Math.min(135, knobAngles[i] + delta * 14));
@@ -480,7 +492,6 @@ window.addEventListener('keydown', e => {
 
   if (k === 'shift' && !shiftHeldByKey) {
     shiftHeldByKey = true;
-    buttonEls.get(CC.SHIFT)?.classList.add('shift-locked');
     sendButton(CC.SHIFT, true);
     return;
   }
@@ -509,7 +520,6 @@ window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
   if (k === 'shift' && shiftHeldByKey) {
     shiftHeldByKey = false;
-    buttonEls.get(CC.SHIFT)?.classList.remove('shift-locked');
     sendButton(CC.SHIFT, false);
     return;
   }

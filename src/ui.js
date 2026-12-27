@@ -49,6 +49,14 @@ const COL = {
     mem: 95, memOn: 16, memSlot: 124, loop: 3, rec: 127
 };
 
+const LAYER_COL = {
+    none: 120,   // white
+    shift: 127,  // red
+    copy: 15,    // blue
+    mute: 4,     // yellow / amber
+    sample: 3    // green
+};
+
 /*
  * Pad colour themes (ROUTING knob 4, or Shift+knob 8). maj/min: in-key chord pads; majOut/minOut: out-of-key ones when
  * playable; held: the sounding chord; strum: strum-plate tones; type/typeDim/typeIdle: top row
@@ -71,12 +79,12 @@ function applyTheme() {
     Object.assign(COL, colors);
     ledShown.fill(-1);
 }
-const MODES = ['CHORD', 'STRUM', 'STRUM 2OCT', 'SLOP', 'ARP', 'PULSE', 'SYNC STRUM', 'EUCL RHYTHM', 'EUCL METER'];
-const M_CHORD = 0, M_STRUM = 1, M_STRUM2 = 2, M_SLOP = 3, M_ARP = 4, M_PULSE = 5, M_SYNC_STRUM = 6, M_EUCL_RHYTHM = 7, M_EUCL_METER = 8;
+const MODES = ['CHORD', 'STRUM', 'SLOP', 'ARP', 'PULSE', 'SYNC STRUM', 'EUCL RHYTHM', 'EUCL METER'];
+const M_CHORD = 0, M_STRUM = 1, M_SLOP = 2, M_ARP = 3, M_PULSE = 4, M_SYNC_STRUM = 5, M_EUCL_RHYTHM = 6, M_EUCL_METER = 7;
 const RATES = [
     ['2 BAR', '2bar'], ['1 BAR', 'bar'], ['1/2', 2],
     ['1/4', 1], ['1/4T', 2 / 3], ['1/8', 0.5], ['1/8T', 1 / 3],
-    ['1/16', 0.25], ['1/16T', 1 / 6]
+    ['1/16', 0.25], ['1/16T', 1 / 6], ['1/32', 0.125], ['1/32T', 1 / 12]
 ];
 const SOUNDS = ['ON', 'MUTED', 'HOLD'];
 const S_ON = 0, S_MUTED = 1, S_HOLD = 2;
@@ -85,7 +93,7 @@ const OUT_MOVE = 0, OUT_USB = 2;
 const STEP_BEATS = [1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 28, 32];
 const KNOB_NAMES = ['PLAY MODE', 'SPEED', 'DIRECTION', 'OCTAVES', 'VOICING', 'CURVE', 'RAMP', 'FEEL'];
 const SWINGS = [50, 55, 60, 65, 70, 75];
-const SHORT_MODES = ['CHORD', 'STRUM', 'STRUM2', 'SLOP', 'ARP', 'PULSE', 'SYNC', 'E-RHYT', 'E-METR'];
+const SHORT_MODES = ['CHORD', 'STRUM', 'SLOP', 'ARP', 'PULSE', 'SYNC', 'E-RHYT', 'E-METR'];
 const GATES = [0.25, 0.5, 0.75, 1];
 const VEL_STRUMS = ['OFF', 'HARD=FAST', 'SOFT=FAST'];
 // Row 4 (top, row === 3, ids 0..7): add9, add11, add13, #11, b9, #9, b13, +1 semitone
@@ -105,16 +113,23 @@ const STRIKES = [
     { label: '7', ext: ['m7'] }, { label: 'MAJ7', ext: ['M7'] }, { label: 'ADD9', ext: ['9'] }, { label: '9', ext: ['m7', '9'] }
 ];
 
+const MODE_PRESET_KEYS = [
+    'strumMs', 'rate', 'strumDir', 'octaves', 'spread', 'strumCurve', 'strumRamp', 'feel',
+    'harmony', 'swing', 'strumSeed', 'beats', 'gate', 'strumMove', 'prob',
+    'loopChord', 'subMode', 'slashMode'
+];
+
 /* Saved between sessions. */
 const cfg = {
     v: SETTINGS_VERSION, mode: M_STRUM, strumMs: 35, rate: 5, bass: false, chordCh: 2, bassCh: 1,
     smooth: true, spread: 0, octaves: 0, harmony: 0, feel: 0, sound: S_ON, keyLock: true, vol: 100, beats: 0, strike: false, theme: 0, out: OUT_MOVE,
     gate: 1, strumDir: 0, swing: 0,
     strumMove: 0, strumCurve: 0, strumRamp: 0, strumSeed: 1,
-    velStrum: 0, loopChord: false, arpUnified: true, voicingSplit: true,
+    velStrum: 0, loopChord: false, arpUnified: true, voicingSplit: true, strum2Removed: true,
     subMode: 0, slashMode: 0,
     prob: 100,
-    eucl: DEFAULT_EUCL_LANES.map(l => ({ ...l }))
+    eucl: DEFAULT_EUCL_LANES.map(l => ({ ...l })),
+    modePresets: {}
 };
 
 const st = {
@@ -188,19 +203,101 @@ function writeJson(path, obj) {
 }
 
 function migrateOldMode(mode) {
-    if (mode === 5) return M_ARP;       // old ARP UP/DN -> unified ARP
-    if (mode === 6) return M_PULSE;     // old PULSE -> 5
-    if (mode === 7) return M_SYNC_STRUM;// old SYNC STRUM -> 6
+    if (mode === 5) return 4;           // old ARP UP/DN -> old unified ARP (4)
+    if (mode === 6) return 5;           // old PULSE -> 5
+    if (mode === 7) return 6;           // old SYNC STRUM -> 6
     return mode;
+}
+
+function migrateRemovedStrum2(mode) {
+    if (mode === 2) return M_STRUM;     // removed STRUM 2OCT -> STRUM
+    if (mode >= 3) return mode - 1;
+    return mode;
+}
+
+function cloneEucl(lanes) {
+    return (Array.isArray(lanes) ? lanes : DEFAULT_EUCL_LANES).map(l => ({ ...l }));
+}
+
+function normalizeEucl(rawEucl) {
+    const arr = Array.isArray(rawEucl) ? rawEucl : [];
+    return DEFAULT_EUCL_LANES.map((def, i) => {
+        const l = arr[i] && typeof arr[i] === 'object' ? arr[i] : def;
+        const steps = clamp(Math.round(Number(l.steps) || def.steps), 1, 16);
+        const events = clamp(l.events != null ? Math.round(Number(l.events)) : def.events, 0, steps);
+        const rot = clamp(l.rot != null ? Math.round(Number(l.rot)) : def.rot, 0, steps - 1);
+        const timing = clamp(l.timing != null ? Math.round(Number(l.timing)) : def.timing, 0, EUCL_TIMINGS.length - 1);
+        return { steps, events, rot, timing };
+    });
+}
+
+function clampModeParams() {
+    cfg.spread = clamp(cfg.spread, 0, VOICINGS.length - 1);
+    cfg.octaves = clamp(cfg.octaves, 0, OCTAVES.length - 1);
+    cfg.harmony = clamp(cfg.harmony, 0, HARMONIES.length - 1);
+    cfg.rate = clamp(cfg.rate, 0, RATES.length - 1);
+    cfg.feel = clamp(cfg.feel, 0, 10);
+    cfg.strumMs = clamp(cfg.strumMs, 5, 500);
+    if (!GATES.includes(cfg.gate)) cfg.gate = 1;
+    cfg.strumDir = clamp(cfg.strumDir, 0, STRUM_DIRS.length - 1);
+    cfg.strumMove = clamp(cfg.strumMove, 0, STRUM_MOVES.length - 1);
+    cfg.strumCurve = clamp(cfg.strumCurve, 0, STRUM_CURVES.length - 1);
+    cfg.strumRamp = clamp(cfg.strumRamp, 0, STRUM_RAMPS.length - 1);
+    cfg.strumSeed = clamp(cfg.strumSeed, 1, 99);
+    cfg.swing = clamp(cfg.swing, 0, SWINGS.length - 1);
+    cfg.loopChord = !!cfg.loopChord;
+    cfg.subMode = clamp(cfg.subMode, 0, SUB_MODES.length - 1);
+    cfg.slashMode = clamp(cfg.slashMode, 0, SLASH_MODES.length - 1);
+    cfg.prob = clamp(Number.isFinite(cfg.prob) ? Math.round(cfg.prob) : 100, 0, 100);
+    cfg.eucl = normalizeEucl(cfg.eucl);
+    if (cfg.beats && !STEP_BEATS.includes(cfg.beats)) cfg.beats = 0;
+}
+
+function captureModePreset() {
+    const p = {};
+    for (const k of MODE_PRESET_KEYS) p[k] = cfg[k];
+    p.eucl = cloneEucl(cfg.eucl);
+    return p;
+}
+
+function applyModePreset(p) {
+    if (!p || typeof p !== 'object') return;
+    for (const k of MODE_PRESET_KEYS) {
+        if (typeof p[k] === typeof cfg[k]) cfg[k] = p[k];
+    }
+    if (Array.isArray(p.eucl)) cfg.eucl = normalizeEucl(p.eucl);
+    clampModeParams();
+}
+
+function setPlayMode(nextMode) {
+    const target = clamp(nextMode, 0, MODES.length - 1);
+    if (target === cfg.mode) return false;
+    cfg.modePresets[cfg.mode] = captureModePreset();
+    cfg.mode = target;
+    if (cfg.modePresets[target]) applyModePreset(cfg.modePresets[target]);
+    else cfg.modePresets[target] = captureModePreset();
+    return true;
+}
+
+function snapshotPerf(existingBeats) {
+    const snap = { mode: cfg.mode, bassOn: cfg.bass, eucl: cloneEucl(cfg.eucl) };
+    for (const k of MODE_PRESET_KEYS) snap[k] = cfg[k];
+    if (!snap.beats) {
+        if (existingBeats) snap.beats = existingBeats;
+        else delete snap.beats;
+    }
+    return snap;
 }
 
 function loadState() {
     const saved = readJson(STATE_DIR + '/settings.json');
     const needsArpMigration = !!(saved && saved.v === SETTINGS_VERSION && !saved.arpUnified);
     const needsVoicingMigration = !!(saved && saved.v === SETTINGS_VERSION && !saved.voicingSplit);
+    const needsStrum2Migration = !!(saved && saved.v === SETTINGS_VERSION && !saved.strum2Removed);
     if (saved && saved.v === SETTINGS_VERSION)
-        for (const k of Object.keys(cfg)) if (typeof saved[k] === typeof cfg[k]) cfg[k] = saved[k];
+        for (const k of Object.keys(cfg)) if (k !== 'modePresets' && typeof saved[k] === typeof cfg[k]) cfg[k] = saved[k];
     if (needsArpMigration) cfg.mode = migrateOldMode(cfg.mode);
+    if (needsStrum2Migration) cfg.mode = migrateRemovedStrum2(cfg.mode);
     if (needsVoicingMigration) {
         const old = cfg.spread;
         if (old >= 3 && old <= 6) { cfg.spread = 0; cfg.octaves = old - 2; }
@@ -209,48 +306,49 @@ function loadState() {
     }
     cfg.arpUnified = true;
     cfg.voicingSplit = true;
+    cfg.strum2Removed = true;
     cfg.mode = clamp(cfg.mode, 0, MODES.length - 1);
     cfg.sound = clamp(cfg.sound, 0, SOUNDS.length - 1);
-    cfg.spread = clamp(cfg.spread, 0, VOICINGS.length - 1);
-    cfg.octaves = clamp(cfg.octaves, 0, OCTAVES.length - 1);
-    cfg.harmony = clamp(cfg.harmony, 0, HARMONIES.length - 1);
     cfg.vol = clamp(cfg.vol, 0, 100);
     cfg.out = clamp(cfg.out, 0, OUTS.length - 1);
-    cfg.rate = clamp(cfg.rate, 0, RATES.length - 1);
     cfg.chordCh = clamp(cfg.chordCh, 0, 3);
     cfg.bassCh = clamp(cfg.bassCh, -1, 3);
-    cfg.feel = clamp(cfg.feel, 0, 10);
-    cfg.strumMs = clamp(cfg.strumMs, 5, 500);
     cfg.theme = clamp(cfg.theme, 0, THEMES.length - 1);
-    if (!GATES.includes(cfg.gate)) cfg.gate = 1;
-    cfg.strumDir = clamp(cfg.strumDir, 0, STRUM_DIRS.length - 1);
-    cfg.strumMove = clamp(cfg.strumMove, 0, STRUM_MOVES.length - 1);
-    cfg.strumCurve = clamp(cfg.strumCurve, 0, STRUM_CURVES.length - 1);
-    cfg.strumRamp = clamp(cfg.strumRamp, 0, STRUM_RAMPS.length - 1);
-    cfg.strumSeed = clamp(cfg.strumSeed, 1, 99);
-    cfg.swing = clamp(cfg.swing, 0, SWINGS.length - 1);
     cfg.velStrum = clamp(cfg.velStrum, 0, VEL_STRUMS.length - 1);
-    cfg.loopChord = !!cfg.loopChord;
-    cfg.subMode = clamp(cfg.subMode, 0, SUB_MODES.length - 1);
-    cfg.slashMode = clamp(cfg.slashMode, 0, SLASH_MODES.length - 1);
-    cfg.prob = clamp(Number.isFinite(cfg.prob) ? Math.round(cfg.prob) : 100, 0, 100);
-    const rawEucl = Array.isArray(saved && saved.eucl) ? saved.eucl : [];
-    cfg.eucl = DEFAULT_EUCL_LANES.map((def, i) => {
-        const l = rawEucl[i] && typeof rawEucl[i] === 'object' ? rawEucl[i] : def;
-        const steps = clamp(Math.round(Number(l.steps) || def.steps), 1, 16);
-        const events = clamp(l.events != null ? Math.round(Number(l.events)) : def.events, 0, steps);
-        const rot = clamp(l.rot != null ? Math.round(Number(l.rot)) : def.rot, 0, steps - 1);
-        const timing = clamp(l.timing != null ? Math.round(Number(l.timing)) : def.timing, 0, EUCL_TIMINGS.length - 1);
-        return { steps, events, rot, timing };
-    });
-    if (cfg.beats && !STEP_BEATS.includes(cfg.beats)) cfg.beats = 0;
+    cfg.eucl = normalizeEucl(saved && saved.eucl);
+    clampModeParams();
+    cfg.modePresets = {};
+    if (saved && saved.v === SETTINGS_VERSION && saved.modePresets && typeof saved.modePresets === 'object') {
+        for (const [rawKey, rawPreset] of Object.entries(saved.modePresets)) {
+            let idx = Number(rawKey);
+            if (!Number.isInteger(idx) || !rawPreset || typeof rawPreset !== 'object') continue;
+            if (needsArpMigration) idx = migrateOldMode(idx);
+            if (needsStrum2Migration) {
+                if (idx === 2) continue;
+                if (idx >= 3) idx -= 1;
+            }
+            if (idx < 0 || idx >= MODES.length) continue;
+            const copy = {};
+            for (const k of MODE_PRESET_KEYS) if (typeof rawPreset[k] === typeof cfg[k]) copy[k] = rawPreset[k];
+            copy.eucl = normalizeEucl(rawPreset.eucl);
+            cfg.modePresets[idx] = copy;
+        }
+    }
+    // Always keep active mode's preset synced with loaded top-level cfg values.
+    cfg.modePresets[cfg.mode] = captureModePreset();
     loadMems();
     if (needsArpMigration) {
         st.mems.forEach(m => { if (m && m.mode != null) m.mode = migrateOldMode(m.mode); });
     }
+    if (needsStrum2Migration) {
+        st.mems.forEach(m => { if (m && m.mode != null) m.mode = migrateRemovedStrum2(m.mode); });
+    }
 }
 
-function saveSettings() { writeJson(STATE_DIR + '/settings.json', cfg); }
+function saveSettings() {
+    cfg.modePresets[cfg.mode] = captureModePreset();
+    writeJson(STATE_DIR + '/settings.json', cfg);
+}
 
 function currentSetId() {
     try {
@@ -503,10 +601,17 @@ function perfFor(m) {
         feel: own('feel') ?? cfg.feel, bass: own('bassOn') ?? cfg.bass,
         gate: own('gate') ?? cfg.gate, vol: (own('vol') ?? 100) * cfg.vol / 10000,
         strumDir: own('strumDir') ?? cfg.strumDir,
+        strumMove: own('strumMove') ?? cfg.strumMove,
         strumCurve: own('strumCurve') ?? cfg.strumCurve,
         strumRamp: own('strumRamp') ?? cfg.strumRamp,
         strumSeed: own('strumSeed') ?? cfg.strumSeed,
-        prob: own('prob') ?? cfg.prob
+        swing: own('swing') ?? cfg.swing,
+        prob: own('prob') ?? cfg.prob,
+        beats: own('beats') ?? cfg.beats,
+        loopChord: own('loopChord') ?? cfg.loopChord,
+        subMode: own('subMode') ?? cfg.subMode,
+        slashMode: own('slashMode') ?? cfg.slashMode,
+        eucl: m && Array.isArray(m.eucl) && m.eucl.length === 4 ? normalizeEucl(m.eucl) : cfg.eucl
     };
 }
 
@@ -536,7 +641,7 @@ function playNotes(pad, notes, vel, ch, spread, perf, opts = {}) {
     const now = Date.now();
     const list = st.sounding.get(pad) || [];
     const syncStrum = spread && perf.mode === M_SYNC_STRUM;
-    const strum = opts.forceStrum || (spread && (perf.mode === M_STRUM || perf.mode === M_STRUM2 || syncStrum));
+    const strum = opts.forceStrum || (spread && (perf.mode === M_STRUM || syncStrum));
     if (strum) {
         let dirIdx = opts.dir != null ? opts.dir : (perf.strumDir ?? cfg.strumDir);
         if (dirIdx === 10) dirIdx = st.lastRandDir = pickOther(10, st.lastRandDir);
@@ -549,7 +654,7 @@ function playNotes(pad, notes, vel, ch, spread, perf, opts = {}) {
         const altDown = dirIdx === 2 ? (st.strumDown = !st.strumDown) : dirIdx === 1;
         const seedVal = perf.strumSeed ?? cfg.strumSeed;
         const seed = (notes[0] || 0) * 131 + seedVal * 31 + notes.length * 7;
-        const seq = orderStrumNotes(notes, dirIdx, cfg.strumMove, seed, altDown);
+        const seq = orderStrumNotes(notes, dirIdx, perf.strumMove ?? cfg.strumMove, seed, altDown);
         if (opts.reverse) seq.reverse();
         const maxSpan = opts.maxSpanMs || 16000;
         let rawSpan = opts.spanMs != null ? opts.spanMs : (syncStrum ? stepMs(perf) : (seq.length - 1) * perf.strumMs);
@@ -641,7 +746,7 @@ function resolveArpParams(notes, perf, altDown = false, voicingCtx = null) {
     const rampIdx = baseRamp === rampRandIdx
         ? (st.lastRandRamp = pickOther(rampRandIdx, st.lastRandRamp))
         : baseRamp;
-    const seq = orderStrumNotes(stacked, dirIdx, cfg.strumMove, seed, dirIdx === 2 ? altDown : dirIdx === 1);
+    const seq = orderStrumNotes(stacked, dirIdx, perf.strumMove ?? cfg.strumMove, seed, dirIdx === 2 ? altDown : dirIdx === 1);
     return { notes: seq.length ? seq : stacked, spreadIdx, octIdx, dirIdx, curveIdx, rampIdx };
 }
 
@@ -735,21 +840,25 @@ function startEuclid(pad, notes, vel, ch, perf, voicingCtx = null) {
     stopArp();
     const now = Date.now();
     const resolved = resolveArpParams(notes, perf, false, voicingCtx);
-    const moveIdx = cfg.strumMove;
-    const lanes = cfg.eucl.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, moveIdx, now));
+    const moveIdx = perf.strumMove ?? cfg.strumMove;
+    const euclCfg = cloneEucl(perf.eucl || cfg.eucl);
+    const resetBeats = perf.beats != null ? perf.beats : cfg.beats;
+    const lanes = euclCfg.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, moveIdx, now));
     st.arp = {
         kind: 'euclid',
         pad, base: notes, notes: resolved.notes, ch, vel, perf, voicingCtx,
         spreadIdx: resolved.spreadIdx, octIdx: resolved.octIdx, dirIdx: resolved.dirIdx,
         curveIdx: resolved.curveIdx, rampIdx: resolved.rampIdx, moveIdx,
+        euclCfg, resetBeats,
         lanes,
-        resetAt: cfg.beats > 0 ? now + cfg.beats * beatMs() : 0
+        resetAt: resetBeats > 0 ? now + resetBeats * beatMs() : 0
     };
 }
 
 function tickEuclid(a) {
     const now = Date.now();
-    if (cfg.beats > 0 && a.resetAt && now >= a.resetAt) {
+    const resetBeats = a.resetBeats != null ? a.resetBeats : cfg.beats;
+    if (resetBeats > 0 && a.resetAt && now >= a.resetAt) {
         a.lanes.forEach(l => {
             l.on.forEach(n => noteOff(a.ch, n));
             l.on = [];
@@ -759,14 +868,15 @@ function tickEuclid(a) {
             l.k = 0;
             l.next = now;
         });
-        a.resetAt = now + cfg.beats * beatMs();
+        a.resetAt = now + resetBeats * beatMs();
     }
-    const sw = SWINGS[cfg.swing] / 100;
+    const sw = SWINGS[a.perf.swing ?? cfg.swing] / 100;
     const gate = clamp(a.perf.gate != null ? a.perf.gate : cfg.gate, 0.1, 0.98);
     const prob = a.perf.prob != null ? a.perf.prob : cfg.prob;
+    const euclCfg = a.euclCfg || cfg.eucl;
     for (let li = 0; li < a.lanes.length; li++) {
         const l = a.lanes[li];
-        const lc = cfg.eucl[li];
+        const lc = euclCfg[li];
         if (l.on.length && l.offAt && now >= l.offAt) {
             l.on.forEach(n => noteOff(a.ch, n));
             l.on = [];
@@ -806,7 +916,7 @@ function tickArp() {
     if ((a.on.length || a.bassOn) && a.offAt && now >= a.offAt) arpOff(a);
     if (now < a.next) return;
     /* Swing lengthens every first step of a pair and shortens the second. */
-    const sw = SWINGS[cfg.swing] / 100;
+    const sw = SWINGS[a.perf.swing ?? cfg.swing] / 100;
     const baseLen = 2 * stepMs(a.perf) * (a.k++ % 2 ? 1 - sw : sw);
     const gate = clamp(a.perf.gate != null ? a.perf.gate : cfg.gate, 0.1, 0.98);
     const prob = a.perf.prob != null ? a.perf.prob : cfg.prob;
@@ -841,7 +951,7 @@ function tickArp() {
             if (a.dirIdx === 2) {
                 a.altDown = !a.altDown;
                 const voiced = applyVoicing(a.base, a.spreadIdx || 0, a.voicingCtx);
-                a.notes = orderStrumNotes(stackOctaves(voiced, a.octIdx || 0), 2, cfg.strumMove, (a.base[0] || 0) * 131 + (a.perf.strumSeed ?? cfg.strumSeed) * 31 + a.base.length * 7, a.altDown);
+                a.notes = orderStrumNotes(stackOctaves(voiced, a.octIdx || 0), 2, a.perf.strumMove ?? cfg.strumMove, (a.base[0] || 0) * 131 + (a.perf.strumSeed ?? cfg.strumSeed) * 31 + a.base.length * 7, a.altDown);
             }
         }
         const jitter = a.perf.feel ? (Math.random() * 2 - 1) * a.perf.feel * 2 : 0;
@@ -913,7 +1023,8 @@ function startChordLoop(pad, outNotes, vel, ch, perf, bass) {
 function tickChordLoop() {
     const l = st.chordLoop;
     if (!l) return;
-    if (!cfg.loopChord || cfg.sound === S_MUTED || st.bounce || st.player || !st.rootDown) {
+    const loopOn = l.perf.loopChord != null ? l.perf.loopChord : cfg.loopChord;
+    if (!loopOn || cfg.sound === S_MUTED || st.bounce || st.player || !st.rootDown) {
         st.chordLoop = null;
         return;
     }
@@ -924,7 +1035,8 @@ function tickChordLoop() {
     }
     if (now < l.next) return;
     releasePad(l.pad);
-    const perf = { ...l.perf, gate: cfg.gate };
+    const gate = l.perf.gate != null ? l.perf.gate : cfg.gate;
+    const perf = { ...l.perf, gate };
     if (l.outNotes.length) playNotes(l.pad, l.outNotes, l.vel, l.ch, true, perf);
     if (l.bass) playNotes(l.pad, [l.bass.note], l.vel, l.bass.ch, false, perf);
     const beats = l.pad >= 32 && l.pad < 48 && st.mems[l.pad - 32] ? memBeats(st.mems[l.pad - 32]) : memBeats(null);
@@ -932,7 +1044,7 @@ function tickChordLoop() {
     l.beats = beats;
     l.next += period;
     if (l.next < now) l.next = now + period;
-    l.offAt = cfg.gate < 1 ? now + Math.max(20, period * cfg.gate) : 0;
+    l.offAt = gate < 1 ? now + Math.max(20, period * gate) : 0;
 }
 
 /* Sound a chord (from a chord pad, a step or the player) and make it the held chord. */
@@ -959,12 +1071,13 @@ function soundChord(pad, c, vel, perf = perfFor(null)) {
                 if (isEuclidMode(perf)) startEuclid(pad, notes, vel, ch, perf, vCtx);
                 else if (isArpMode(perf)) startArp(pad, notes, vel, ch, perf, null, vCtx);
                 else {
-                    outNotes = perf.mode === M_STRUM2 ? notes.concat(notes.map(n => n + 12).filter(n => n <= 127)) : notes;
+                    outNotes = notes;
                     playNotes(pad, outNotes, vel, ch, true, perf);
                 }
             }
             if (bass) playNotes(pad, [bass.note], vel, bass.ch, false, perf);
-            if (cfg.loopChord && !st.bounce && !st.player && !isArpMode(perf) && !isEuclidMode(perf) && pad !== PLAYER_PAD && (outNotes.length || bass)) {
+            const shouldLoop = perf.loopChord != null ? perf.loopChord : cfg.loopChord;
+            if (shouldLoop && !st.bounce && !st.player && !isArpMode(perf) && !isEuclidMode(perf) && pad !== PLAYER_PAD && (outNotes.length || bass)) {
                 startChordLoop(pad, outNotes, vel, ch, perf, bass);
             }
         }
@@ -1136,7 +1249,7 @@ function stepDown(s, vel) {
     }
     if (st.shift) {
         if (!st.last) { toast('NOTHING YET', 'PLAY A CHORD'); return; }
-        const chord = { ...st.last, beats: (st.mems[s] && st.mems[s].beats) || undefined };
+        const chord = { ...st.last, ...snapshotPerf(st.mems[s] && st.mems[s].beats) };
         editMems(() => { st.mems[s] = chord; });
         st.stepTakes[s] = [];
         toast('SAVED ' + (s + 1), chord.name);
@@ -1895,7 +2008,7 @@ function showBassSetup() {
 function speedLabel(perf) {
     if (perf.mode === M_EUCL_RHYTHM) return RATES[perf.rate][0] + 'C';
     if (usesRate(perf)) return RATES[perf.rate][0];
-    return perf.mode === M_STRUM || perf.mode === M_STRUM2 ? perf.strumMs + ' MS' : '-';
+    return perf.mode === M_STRUM ? perf.strumMs + ' MS' : '-';
 }
 
 function voicingLabelOf(perf) { return VOICINGS[perf.spread]; }
@@ -1945,13 +2058,16 @@ const MUTE_KNOB_NAMES = ['L1 STEPS', 'L2 STEPS', 'L3 STEPS', 'L4 STEPS', 'L1 EVE
 const SAMPLE_KNOB_NAMES = ['L1 ROTATE', 'L2 ROTATE', 'L3 ROTATE', 'L4 ROTATE', 'L1 TIMING', 'L2 TIMING', 'L3 TIMING', 'L4 TIMING'];
 const SCALE_CHOICES = ['MAJOR', 'MINOR', 'DORIAN', 'MIXOLYDIAN', 'LYDIAN', 'PHRYGIAN', 'LOCRIAN', 'HARMONIC MINOR', 'MELODIC MINOR', 'HARMONIC MAJOR'];
 
+const activeStep = () => (st.heldStep >= 0 && st.mems[st.heldStep] ? st.mems[st.heldStep] : null);
+const activePerf = (m = activeStep()) => perfFor(m);
+
 const freeKnob = k =>
     (st.shift && !SHIFT_KNOB_NAMES[k]) ||
     (!st.shift && st.copy && !COPY_KNOB_NAMES[k]) ||
     (!st.shift && !st.copy && st.mute && !MUTE_KNOB_NAMES[k]) ||
     (!st.shift && !st.copy && !st.mute && st.sample && !SAMPLE_KNOB_NAMES[k]);
 const gateLabel = g => Math.round(g * 100) + '%';
-const swingLabel = () => (cfg.swing ? SWINGS[cfg.swing] + '%' : 'OFF');
+const swingLabel = (sw = activePerf().swing) => (sw ? SWINGS[sw] + '%' : 'OFF');
 const chordRowsLabel = () => NAMES[pcOf(padInfo(0, 0).pc)] + (st.turn ? '' : ' (KEY)');
 
 function knobTitle(k) {
@@ -1962,100 +2078,102 @@ function knobTitle(k) {
     return KNOB_NAMES[k];
 }
 
-function knobValue(k) {
-    if (st.shift) return shiftValue(k);
-    if (st.copy) return copyValue(k);
-    if (st.mute) return muteValue(k);
-    if (st.sample) return sampleValue(k);
-    const g = perfFor(null);
+function knobValue(k, m = activeStep()) {
+    if (st.shift) return shiftValue(k, m);
+    if (st.copy) return copyValue(k, m);
+    if (st.mute) return muteValue(k, m);
+    if (st.sample) return sampleValue(k, m);
+    const g = perfFor(m);
     switch (k) {
-        case 0: return MODES[cfg.mode];
-        case 1: return usesRate() ? (cfg.mode === M_EUCL_RHYTHM ? RATES[cfg.rate][0] + ' CYC @ ' + Math.round(st.tempo) : RATES[cfg.rate][0] + ' @ ' + Math.round(st.tempo)) : cfg.strumMs + ' MS';
-        case 2: return STRUM_DIRS[cfg.strumDir];
+        case 0: return MODES[g.mode];
+        case 1: return usesRate(g) ? (g.mode === M_EUCL_RHYTHM ? RATES[g.rate][0] + ' CYC @ ' + Math.round(st.tempo) : RATES[g.rate][0] + ' @ ' + Math.round(st.tempo)) : g.strumMs + ' MS';
+        case 2: return STRUM_DIRS[g.strumDir];
         case 3: return octavesLabel(g);
         case 4: return voicingLabelOf(g);
-        case 5: return STRUM_CURVES[cfg.strumCurve];
-        case 6: return STRUM_RAMPS[cfg.strumRamp];
-        case 7: return cfg.feel ? 'LOOSE ' + cfg.feel : 'STEADY';
+        case 5: return STRUM_CURVES[g.strumCurve];
+        case 6: return STRUM_RAMPS[g.strumRamp];
+        case 7: return g.feel ? 'LOOSE ' + g.feel : 'STEADY';
     }
     return '';
 }
 
-function shiftValue(k) {
+function shiftValue(k, m = activeStep()) {
+    const g = perfFor(m);
     switch (k) {
-        case 0: return HARMONIES[cfg.harmony];
-        case 1: return swingLabel();
-        case 2: return '#' + cfg.strumSeed;
-        case 3: return beatsLabel(memBeats(null));
-        case 4: return gateLabel(cfg.gate);
-        case 5: return STRUM_MOVES[cfg.strumMove];
-        case 6: return cfg.prob + '%';
+        case 0: return HARMONIES[g.harmony];
+        case 1: return swingLabel(g.swing);
+        case 2: return '#' + g.strumSeed;
+        case 3: return beatsLabel(memBeats(m));
+        case 4: return gateLabel(g.gate);
+        case 5: return STRUM_MOVES[g.strumMove];
+        case 6: return g.prob + '%';
     }
     return '';
 }
 
-function muteValue(k) {
-    const lane = cfg.eucl[k & 3];
+function muteValue(k, m = activeStep()) {
+    const lane = perfFor(m).eucl[k & 3];
     return k < 4 ? lane.steps + ' ST' : (lane.events === 0 ? 'OFF' : lane.events + '/' + lane.steps);
 }
 
-function sampleValue(k) {
-    const lane = cfg.eucl[k & 3];
+function sampleValue(k, m = activeStep()) {
+    const lane = perfFor(m).eucl[k & 3];
     return k < 4 ? 'ROT ' + lane.rot : EUCL_TIMINGS[lane.timing][0];
 }
 
-function copyValue(k) {
+function copyValue(k, m = activeStep()) {
+    const g = perfFor(m);
     switch (k) {
-        case 0: return cfg.loopChord ? 'ON' : 'OFF';
-        case 1: return SUB_MODES[cfg.subMode];
-        case 2: return SLASH_MODES[cfg.slashMode];
+        case 0: return g.loopChord ? 'ON' : 'OFF';
+        case 1: return SUB_MODES[g.subMode];
+        case 2: return SLASH_MODES[g.slashMode];
     }
     return '';
 }
 
-/* The Menu map: the eight knobs short enough for two columns, highlighted where they differ from the usual. */
-function knobMap() {
+/* The Menu / held-step map: the eight knobs of the active layer, short enough for two columns. */
+function knobMap(m = activeStep()) {
+    const g = perfFor(m);
     if (st.shift) {
         return [
-            [('HRM ' + HARMONIES[cfg.harmony]).slice(0, 10), cfg.harmony !== 0], ['SWING ' + swingLabel(), cfg.swing !== 0],
-            ['SEED #' + cfg.strumSeed, cfg.strumSeed !== 1], [beatsLabel(memBeats(null)), false],
-            ['GATE ' + gateLabel(cfg.gate), cfg.gate !== 1], [('MOV ' + STRUM_MOVES[cfg.strumMove]).slice(0, 10), cfg.strumMove !== 0],
-            ['PROB ' + cfg.prob + '%', cfg.prob !== 100], ['---', false]
+            [('HRM ' + HARMONIES[g.harmony]).slice(0, 10), g.harmony !== 0], ['SWING ' + swingLabel(g.swing), g.swing !== 0],
+            ['SEED #' + g.strumSeed, g.strumSeed !== 1], [beatsLabel(memBeats(m)), !!(m && m.beats != null)],
+            ['GATE ' + gateLabel(g.gate), g.gate !== 1], [('MOV ' + STRUM_MOVES[g.strumMove]).slice(0, 10), g.strumMove !== 0],
+            ['PROB ' + g.prob + '%', g.prob !== 100], ['---', false]
         ];
     }
     if (st.copy) {
         return [
-            ['LOOP ' + (cfg.loopChord ? 'ON' : 'OFF'), cfg.loopChord],
-            [('SUB ' + SUB_MODES[cfg.subMode]).slice(0, 10), cfg.subMode !== 0],
-            [('SLS ' + SLASH_MODES[cfg.slashMode]).slice(0, 10), cfg.slashMode !== 0],
+            ['LOOP ' + (g.loopChord ? 'ON' : 'OFF'), !!g.loopChord],
+            [('SUB ' + SUB_MODES[g.subMode]).slice(0, 10), g.subMode !== 0],
+            [('SLS ' + SLASH_MODES[g.slashMode]).slice(0, 10), g.slashMode !== 0],
             ['---', false], ['---', false], ['---', false], ['---', false], ['---', false]
         ];
     }
     if (st.mute) {
         return [
-            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' STP ' + l.steps, l.steps !== DEFAULT_EUCL_LANES[i].steps]),
-            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' EV ' + l.events, l.events !== DEFAULT_EUCL_LANES[i].events])
+            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' STP ' + l.steps, l.steps !== DEFAULT_EUCL_LANES[i].steps]),
+            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' EV ' + l.events, l.events !== DEFAULT_EUCL_LANES[i].events])
         ];
     }
     if (st.sample) {
         return [
-            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' ROT ' + l.rot, l.rot !== DEFAULT_EUCL_LANES[i].rot]),
-            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' ' + EUCL_TIMINGS[l.timing][0], l.timing !== DEFAULT_EUCL_LANES[i].timing])
+            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' ROT ' + l.rot, l.rot !== DEFAULT_EUCL_LANES[i].rot]),
+            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' ' + EUCL_TIMINGS[l.timing][0], l.timing !== DEFAULT_EUCL_LANES[i].timing])
         ];
     }
-    const g = perfFor(null);
     return [
-        [SHORT_MODES[cfg.mode], false], ['SPD ' + speedLabel(g), false],
-        [('DIR ' + STRUM_DIRS[cfg.strumDir]).slice(0, 10), cfg.strumDir !== 0], [octavesLabel(g), cfg.octaves !== 0],
-        [voicingLabelOf(g).slice(0, 10), cfg.spread !== 0], [('CRV ' + STRUM_CURVES[cfg.strumCurve]).slice(0, 10), cfg.strumCurve !== 0],
-        [('RMP ' + STRUM_RAMPS[cfg.strumRamp]).slice(0, 10), cfg.strumRamp !== 0], ['FEEL ' + cfg.feel, cfg.feel !== 0]
+        [SHORT_MODES[g.mode], false], ['SPD ' + speedLabel(g), false],
+        [('DIR ' + STRUM_DIRS[g.strumDir]).slice(0, 10), g.strumDir !== 0], [octavesLabel(g), g.octaves !== 0],
+        [voicingLabelOf(g).slice(0, 10), g.spread !== 0], [('CRV ' + STRUM_CURVES[g.strumCurve]).slice(0, 10), g.strumCurve !== 0],
+        [('RMP ' + STRUM_RAMPS[g.strumRamp]).slice(0, 10), g.strumRamp !== 0], ['FEEL ' + g.feel, g.feel !== 0]
     ];
 }
 
 function knob(k, delta) {
     if (st.menu) st.menu.used = true;
-    if (st.heldStep >= 0 && st.mems[st.heldStep]) { stepKnob(st.heldStep, k, delta); return; }
     if (freeKnob(k)) return;
+    if (st.heldStep >= 0 && st.mems[st.heldStep]) { stepKnob(st.heldStep, k, delta); return; }
     if (st.shift) shiftKnob(k, delta);
     else if (st.copy) copyKnob(k, delta);
     else if (st.mute) muteKnob(k, delta);
@@ -2271,15 +2389,18 @@ function changeSetting(i, dir) {
     st.dirty = true;
 }
 
-/* A running arp on a pad chord follows the global knobs (a step's arp keeps its own settings). */
-function refreshArp() {
+/* A running arp/euclid follows the global knobs on pads, or the held step's snapshot on a held step. */
+function refreshArp(overridePerf = null) {
     const a = st.arp;
-    if (!a || a.pad >= 32) return;
-    a.perf = {
+    if (!a) return;
+    if (!overridePerf && a.pad >= 32) return;
+    const p = overridePerf || {
         ...a.perf, rate: cfg.rate, spread: cfg.spread, octaves: cfg.octaves, harmony: cfg.harmony,
         strumMs: cfg.strumMs, gate: cfg.gate, feel: cfg.feel, prob: cfg.prob,
-        strumDir: cfg.strumDir, strumCurve: cfg.strumCurve, strumRamp: cfg.strumRamp, strumSeed: cfg.strumSeed
+        swing: cfg.swing, beats: cfg.beats, loopChord: cfg.loopChord,
+        strumDir: cfg.strumDir, strumMove: cfg.strumMove, strumCurve: cfg.strumCurve, strumRamp: cfg.strumRamp, strumSeed: cfg.strumSeed
     };
+    a.perf = { ...a.perf, ...p };
     if (a.perf.mode === M_PULSE) return;
     const resolved = resolveArpParams(a.base, a.perf, a.altDown, a.voicingCtx);
     a.notes = resolved.notes;
@@ -2289,9 +2410,11 @@ function refreshArp() {
     a.curveIdx = resolved.curveIdx;
     a.rampIdx = resolved.rampIdx;
     if (a.kind === 'euclid') {
-        a.moveIdx = cfg.strumMove;
+        a.moveIdx = a.perf.strumMove ?? cfg.strumMove;
+        a.euclCfg = cloneEucl(overridePerf ? overridePerf.eucl : cfg.eucl);
+        a.resetBeats = overridePerf ? (overridePerf.beats || 0) : cfg.beats;
         const now = Date.now();
-        a.lanes = cfg.eucl.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, a.moveIdx, now, a.lanes[li]));
+        a.lanes = a.euclCfg.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, a.moveIdx, now, a.lanes[li]));
     }
 }
 
@@ -2302,9 +2425,8 @@ function playKnob(k, delta) {
         const dir = knobSteps(k, delta, 4);
         if (!dir) { toast(KNOB_NAMES[k], knobValue(k)); return; }
         if (k === 0) {
-            const was = cfg.mode;
-            cfg.mode = clamp(cfg.mode + dir, 0, MODES.length - 1);
-            if (was !== cfg.mode && (st.rootDown || st.latched)) { const l = st.latched; allNotesOff(); replayHeld(); st.latched = l; }
+            const changed = setPlayMode(cfg.mode + dir);
+            if (changed && (st.rootDown || st.latched)) { const l = st.latched; allNotesOff(); replayHeld(); st.latched = l; }
         }
         else if (k === 1) { cfg.rate = clamp(cfg.rate + dir, 0, RATES.length - 1); refreshArp(); }
         else if (k === 2) { cfg.strumDir = clamp(cfg.strumDir + dir, 0, STRUM_DIRS.length - 1); if (st.arp) refreshArp(); }
@@ -2345,41 +2467,100 @@ function stepVol(s, delta) {
     soundChord(32 + s, next, memVel(next), perfFor(next));
 }
 
-function stepKnob(s, k, delta) {
-    const m = st.mems[s], perf = perfFor(m);
-    const fine = (k === 2 && !usesRate(perf)) || k === 7;
-    const dir = knobSteps(k, delta, fine ? 1 : 3);
-    if (!dir) return;
-    const own = key => (m[key] != null ? m[key] : null);
-    const next = { ...m };
-    if (k === 0) next.mode = cycle([null, ...MODES.map((_, i) => i)], own('mode'), dir);
-    else if (k === 1) next.beats = cycle([null, ...STEP_BEATS], own('beats'), dir);
-    else if (k === 2 && usesRate(perf)) next.rate = cycle([null, ...RATES.map((_, i) => i)], own('rate'), dir);
-    else if (k === 2) next.strumMs = cycle(STRUM_MS, own('strumMs'), dir);
-    else if (k === 3) next.strumDir = cycle([null, ...STRUM_DIRS.map((_, i) => i)], own('strumDir'), dir);
-    else if (k === 4) next.strumCurve = cycle([null, ...STRUM_CURVES.map((_, i) => i)], own('strumCurve'), dir);
-    else if (k === 5) next.strumRamp = cycle([null, ...STRUM_RAMPS.map((_, i) => i)], own('strumRamp'), dir);
-    else if (k === 6) next.feel = cycle([null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], own('feel'), dir);
-    else if (k === 7) next.strumSeed = cycle(STEP_SEEDS, own('strumSeed'), dir);
-    for (const key of ['mode', 'beats', 'rate', 'strumMs', 'strumDir', 'strumCurve', 'strumRamp', 'feel', 'strumSeed', 'gate', 'bassOn', 'spread']) if (next[key] === null) delete next[key];
-    if (next.vol === 100) delete next.vol;
+function applyStepUpdate(s, next, replay = false) {
     editMems(() => { st.mems[s] = next; });
-    soundChord(32 + s, next, memVel(next), perfFor(next));
+    const p = perfFor(next);
+    if (!replay && st.arp && st.arp.pad === 32 + s) {
+        refreshArp(p);
+        if (st.arp.kind === 'euclid' && st.arp.resetBeats > 0 && !st.arp.resetAt) {
+            st.arp.resetAt = Date.now() + st.arp.resetBeats * beatMs();
+        }
+        return;
+    }
+    if (!replay && st.chordLoop && st.chordLoop.pad === 32 + s) {
+        st.chordLoop.perf = p;
+        return;
+    }
+    soundChord(32 + s, next, memVel(next), p);
 }
 
-/* Each knob's setting for a step; own is true when the step sets it rather than following the global knob. */
-function stepParams(m) {
-    const p = perfFor(m), has = key => m[key] != null;
-    return [
-        [SHORT_MODES[p.mode], has('mode')],
-        [beatsLabel(memBeats(m)), has('beats')],
-        ['SPD ' + speedLabel(p), usesRate(p) ? has('rate') : has('strumMs')],
-        [('DIR ' + STRUM_DIRS[p.strumDir]).slice(0, 10), has('strumDir')],
-        [('CRV ' + STRUM_CURVES[p.strumCurve]).slice(0, 10), has('strumCurve')],
-        [('RMP ' + STRUM_RAMPS[p.strumRamp]).slice(0, 10), has('strumRamp')],
-        ['FEEL ' + p.feel, has('feel')],
-        ['SEED #' + p.strumSeed, has('strumSeed')]
-    ];
+/* Holding a step points all 5 knob layers (unshifted, Shift, Copy, Mute, Sample) at that step's snapshot. */
+function stepKnob(s, k, delta) {
+    const m = st.mems[s];
+    if (!m) return;
+    const p = perfFor(m);
+    const next = { ...m };
+    let replay = false;
+
+    if (st.shift) {
+        if (k === 2) {
+            next.strumSeed = clamp(p.strumSeed + delta, 1, 99);
+        } else if (k === 6) {
+            const dir = knobSteps(8 + k, delta, 2);
+            if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
+            next.prob = clamp(p.prob + dir * 5, 0, 100);
+        } else {
+            const dir = knobSteps(8 + k, delta, 4);
+            if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
+            if (k === 0) { next.harmony = clamp(p.harmony + dir, 0, HARMONIES.length - 1); replay = true; }
+            else if (k === 1) next.swing = clamp(p.swing + dir, 0, SWINGS.length - 1);
+            else if (k === 3) {
+                next.beats = cycle(STEP_BEATS, memBeats(m), dir);
+                if (st.arp && st.arp.pad === 32 + s && st.arp.kind === 'euclid') {
+                    st.arp.resetAt = Date.now() + next.beats * beatMs();
+                }
+            }
+            else if (k === 4) next.gate = cycle(GATES, p.gate, dir);
+            else if (k === 5) next.strumMove = clamp(p.strumMove + dir, 0, STRUM_MOVES.length - 1);
+        }
+    } else if (st.copy) {
+        const dir = knobSteps(16 + k, delta, k === 1 ? 3 : 4);
+        if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
+        if (k === 0) { next.loopChord = !p.loopChord; replay = true; }
+        else if (k === 1) { next.subMode = clamp(p.subMode + dir, 0, SUB_MODES.length - 1); replay = true; }
+        else if (k === 2) { next.slashMode = clamp(p.slashMode + dir, 0, SLASH_MODES.length - 1); replay = true; }
+    } else if (st.mute) {
+        const dir = knobSteps(24 + k, delta, 2);
+        if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
+        next.eucl = cloneEucl(p.eucl);
+        const l = next.eucl[k & 3];
+        if (k < 4) {
+            l.steps = clamp(l.steps + dir, 1, 16);
+            if (l.events > l.steps) l.events = l.steps;
+            if (l.rot >= l.steps) l.rot = l.steps - 1;
+        } else {
+            l.events = clamp(l.events + dir, 0, l.steps);
+        }
+    } else if (st.sample) {
+        const dir = knobSteps(32 + k, delta, 2);
+        if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
+        next.eucl = cloneEucl(p.eucl);
+        const l = next.eucl[k & 3];
+        if (k < 4) l.rot = ((l.rot + dir) % l.steps + l.steps) % l.steps;
+        else l.timing = clamp(l.timing + dir, 0, EUCL_TIMINGS.length - 1);
+    } else {
+        if (k === 1 && !usesRate(p)) {
+            next.strumMs = clamp(p.strumMs + delta * (p.strumMs >= 150 ? 5 : 2), 5, 500);
+        } else {
+            const dir = knobSteps(k, delta, 4);
+            if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
+            if (k === 0) {
+                next.mode = clamp(p.mode + dir, 0, MODES.length - 1);
+                replay = true;
+            }
+            else if (k === 1) next.rate = clamp(p.rate + dir, 0, RATES.length - 1);
+            else if (k === 2) next.strumDir = clamp(p.strumDir + dir, 0, STRUM_DIRS.length - 1);
+            else if (k === 3) { next.octaves = clamp(p.octaves + dir, 0, OCTAVES.length - 1); replay = !(st.arp && st.arp.pad === 32 + s); }
+            else if (k === 4) { next.spread = clamp(p.spread + dir, 0, VOICINGS.length - 1); replay = !(st.arp && st.arp.pad === 32 + s); }
+            else if (k === 5) next.strumCurve = clamp(p.strumCurve + dir, 0, STRUM_CURVES.length - 1);
+            else if (k === 6) next.strumRamp = clamp(p.strumRamp + dir, 0, STRUM_RAMPS.length - 1);
+            else if (k === 7) next.feel = clamp(p.feel + dir, 0, 10);
+        }
+    }
+
+    if (next.vol === 100) delete next.vol;
+    applyStepUpdate(s, next, replay);
+    toast(knobTitle(k), knobValue(k, next));
 }
 
 function wheel(dir) {
@@ -2485,6 +2666,21 @@ function stepColor(s) {
     return st.shift ? COL.memSlot : COL.off;
 }
 
+function activeLayerColor() {
+    if (st.shift) return LAYER_COL.shift;
+    if (st.copy) return LAYER_COL.copy;
+    if (st.mute) return LAYER_COL.mute;
+    if (st.sample) return LAYER_COL.sample;
+    return LAYER_COL.none;
+}
+
+function toggleLayer(name) {
+    const on = !st[name];
+    st.shift = false; st.copy = false; st.mute = false; st.sample = false;
+    st[name] = on;
+    st.dirty = true;
+}
+
 function buttonLed(cc, color) {
     if (st.btnLeds[cc] === color) return false;
     setButtonLED(cc, color);
@@ -2507,9 +2703,14 @@ function updateLeds() {
     for (let t = 0; t < 4 && sent < LEDS_PER_TICK; t++)
         sent += buttonLed(CC_TRACK1 - t, t === st.trackHeld ? COL.white : t === cfg.chordCh ? COL.maj : cfg.bass && !bassOnChords() && t === cfg.bassCh ? COL.min : COL.off);
     if (sent < LEDS_PER_TICK) sent += buttonLed(CC_MENU, st.settings || (st.menu && st.menu.shown) ? COL.white : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_COPY, st.copy ? COL.white : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_MUTE, st.mute ? COL.white : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SAMPLE, st.sample ? COL.white : COL.off);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SHIFT, st.shift ? LAYER_COL.shift : COL.off);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_COPY, st.copy ? LAYER_COL.copy : COL.off);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_MUTE, st.mute ? LAYER_COL.mute : COL.off);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SAMPLE, st.sample ? LAYER_COL.sample : COL.off);
+    const layerColor = activeLayerColor();
+    for (let k = 0; k < 8 && sent < LEDS_PER_TICK; k++) {
+        sent += buttonLed(CC_KNOB1 + k, freeKnob(k) ? COL.off : layerColor);
+    }
     if (sent < LEDS_PER_TICK) sent += buttonLed(CC_REC, st.bounce || st.liveTake ? COL.rec : COL.off);
 }
 
@@ -2539,19 +2740,21 @@ function drawSequence(y) {
 }
 
 /*
- * Holding a step: its chord on top, then the eight knobs in two columns (knob 1 and 2 on the
- * first line, 3 and 4 on the next...). Settings the step sets itself are shown inverted.
+ * Holding a step shows the active knob layer (Unshifted, Shift, Copy, Mute, Sample) for that
+ * chord's snapshot, matching the 8 knob LEDs underneath.
  */
 function drawStep(s) {
     const m = st.mems[s];
     fill_rect(0, 0, 128, 11, 1);
-    print(2, 2, 'STEP ' + (s + 1) + '  ' + m.name, 0);
-    stepParams(m).forEach(([text, own], k) => {
+    const layer = st.shift ? ': SHIFT' : st.copy ? ': COPY' : st.mute ? ': MUTE' : st.sample ? ': SAMPLE' : '  ' + m.name;
+    print(2, 2, 'STEP ' + (s + 1) + layer, 0);
+    knobMap(m).forEach(([text, own], k) => {
         const x = k % 2 ? 66 : 0, y = 13 + Math.floor(k / 2) * 10;
         if (own) { fill_rect(x, y - 1, text_width(text) + 3, 10, 1); print(x + 1, y, text, 0); }
         else print(x + 1, y, text, 1);
     });
     print(0, 55, voicingLabel(m), 1);
+    if (st.shift || st.copy || st.mute || st.sample) print(128 - text_width(m.name), 55, m.name, 1);
 }
 
 function drawKnobMap() {
@@ -2702,14 +2905,14 @@ globalThis.onMidiMessageInternal = function (data) {
 
     if (st.bounce) {
         if (type === 0xb0 && d1 === CC_REC && d2 > 0) cancelBounce();
-        if (type === 0xb0 && d1 === CC_SHIFT) st.shift = d2 > 0;
+        if (type === 0xb0 && d1 === CC_SHIFT && d2 > 0) toggleLayer('shift');
         if (type === 0xb0 && d1 === CC_MENU && d2 === 0) st.menu = null;
         return;
     }
     if (type === 0x90 || type === 0x80) {
         const on = type === 0x90 && d2 > 0;
         if (d1 < 8) {
-            if (!on || st.heldStep >= 0 || freeKnob(d1)) return;
+            if (!on || freeKnob(d1)) return;
             toast(knobTitle(d1), knobValue(d1));
             return;
         }
@@ -2722,14 +2925,14 @@ globalThis.onMidiMessageInternal = function (data) {
     }
     if (type !== 0xb0) return;
     const press = d2 > 0;
-    if (d1 === CC_SHIFT) { st.shift = press; st.dirty = true; }
-    else if (d1 === CC_COPY) { st.copy = press; st.dirty = true; }
-    else if (d1 === CC_SAMPLE) { st.sample = press; st.dirty = true; }
+    if (d1 === CC_SHIFT) { if (press) toggleLayer('shift'); }
+    else if (d1 === CC_COPY) { if (press) toggleLayer('copy'); }
+    else if (d1 === CC_SAMPLE) { if (press) toggleLayer('sample'); }
     else if (d1 === CC_DELETE && press && st.shift) panic();
     else if (d1 === CC_DELETE) { st.del = press; st.dirty = true; }
     else if (d1 === CC_UNDO && press && st.shift) { pressButton(CC_UNDO); toast('MOVE', 'UNDO'); }
     else if (d1 === CC_UNDO && press) undo();
-    else if (d1 === CC_MUTE) { st.mute = press; st.dirty = true; }
+    else if (d1 === CC_MUTE) { if (press) toggleLayer('mute'); }
     else if (d1 >= CC_TRACK1 - 3 && d1 <= CC_TRACK1) { if (press) trackDown(CC_TRACK1 - d1); else trackUp(CC_TRACK1 - d1); }
     else if (d1 === CC_VOLUME && st.trackHeld >= 0) trackVolume();
     else if (d1 === CC_MENU && press) st.menu = { at: Date.now(), shown: false, used: false };
@@ -2825,7 +3028,7 @@ globalThis.__bloomStrum = {
         const prevSpread = cfg.spread;
         const prevOctaves = cfg.octaves;
         const prevHarmony = cfg.harmony;
-        if (patch.mode != null) cfg.mode = clamp(Number(patch.mode), 0, MODES.length - 1);
+        if (patch.mode != null) setPlayMode(Number(patch.mode));
         if (patch.rate != null) cfg.rate = clamp(Number(patch.rate), 0, RATES.length - 1);
         if (patch.strumMs != null) cfg.strumMs = clamp(Number(patch.strumMs), 5, 500);
         if (patch.strumDir != null) cfg.strumDir = clamp(Number(patch.strumDir), 0, STRUM_DIRS.length - 1);

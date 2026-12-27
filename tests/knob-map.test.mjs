@@ -5,7 +5,7 @@ import { loadBloom, CC } from './harness.mjs';
 const bloom = await loadBloom({ key: 0, settings: { mode: 0, bass: false, sound: 0, smooth: false, theme: 0 } });
 const { b } = bloom;
 const KNOB = k => CC.KNOB1 + k - 1;
-const shiftTurn = async (k, detents) => { bloom.button(CC.SHIFT); bloom.turn(KNOB(k), detents); bloom.button(CC.SHIFT, false); await bloom.run(300); };
+const shiftTurn = async (k, detents) => { bloom.button(CC.SHIFT); bloom.turn(KNOB(k), detents); bloom.button(CC.SHIFT); await bloom.run(300); };
 const tap = cc => { bloom.button(cc); bloom.button(cc, false); };
 const lowest = async () => {
     b.midi.length = 0; bloom.pad(0, 0); await bloom.run(40); bloom.pad(0, 0, false); await bloom.run(60);
@@ -30,7 +30,7 @@ test('holding Menu shows the knob map, with Shift the Shift layer; letting go go
     assert.match(bloom.text(), /SEED #1/);
     assert.match(bloom.text(), /GATE 100%/);
     assert.match(bloom.text(), /MOV NORMAL/);
-    bloom.button(CC.SHIFT, false); bloom.button(CC.MENU, false); await bloom.run(50);
+    bloom.button(CC.SHIFT); bloom.button(CC.MENU, false); await bloom.run(50);
     assert.doesNotMatch(bloom.text(), /KNOBS|SETTINGS/);
 });
 

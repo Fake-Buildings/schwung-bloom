@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadBloom } from './harness.mjs';
 
-const bloom = await loadBloom({ tempo: 480, settings: { mode: 6, rate: 5, bass: true, chordCh: 2, bassCh: 1, sound: 0 }, inputModes: ['auto', 1, 'auto', 'auto'] });
+const bloom = await loadBloom({ tempo: 480, settings: { arpUnified: true, strum2Removed: true, mode: 4, rate: 5, bass: true, chordCh: 2, bassCh: 1, sound: 0 }, inputModes: ['auto', 1, 'auto', 'auto'] });
 const { b } = bloom;
 
 test('in Pulse the bass pulses with the chord, on the bass track', async () => {

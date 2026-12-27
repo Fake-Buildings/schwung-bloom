@@ -142,12 +142,12 @@ test('SPLIT direction anchors bass first then rolls upper notes', async () => {
     assert.deepEqual(bloom.hanging(), []);
 });
 
-test('rate divisions from 2 BAR to 1/16T play faster and release cleanly', async () => {
+test('rate divisions from 2 BAR to 1/32T play faster and release cleanly', async () => {
     const countHits = async (rate) => {
-        const bloom = await loadBloom({ tempo: 120, settings: { mode: 6, rate, bass: false, sound: 0, feel: 0 } });
+        const bloom = await loadBloom({ tempo: 120, settings: { arpUnified: true, strum2Removed: true, mode: 4, rate, bass: false, sound: 0, feel: 0 } });
         const { b } = bloom;
         const rates = globalThis.__bloomStrum.options.rates;
-        assert.deepEqual(rates, ['2 BAR', '1 BAR', '1/2', '1/4', '1/4T', '1/8', '1/8T', '1/16', '1/16T']);
+        assert.deepEqual(rates, ['2 BAR', '1 BAR', '1/2', '1/4', '1/4T', '1/8', '1/8T', '1/16', '1/16T', '1/32', '1/32T']);
         b.midi.length = 0;
         bloom.pad(0, 0, true, 100);
         await bloom.run(520);
@@ -160,13 +160,17 @@ test('rate divisions from 2 BAR to 1/16T play faster and release cleanly', async
 
     const hits16 = await countHits(7);
     const hits16T = await countHits(8);
+    const hits32 = await countHits(9);
+    const hits32T = await countHits(10);
     assert.ok(hits16T > hits16, `1/16T (${hits16T}) triggers faster than 1/16 (${hits16})`);
+    assert.ok(hits32 > hits16T, `1/32 (${hits32}) triggers faster than 1/16T (${hits16T})`);
+    assert.ok(hits32T > hits32, `1/32T (${hits32T}) triggers faster than 1/32 (${hits32})`);
 });
 
 test('SYNC STRUM spans exactly one tempo-synced rate step and honors curves', async () => {
     // At 120 BPM, 1/4 (rate 3) = 500ms, 1/4T (rate 4) = 333ms, 1/8 (rate 5) = 250ms, 1 BAR (rate 1) = 2000ms
     const measure = async (tempo, rate, strumCurve, waitMs) => {
-        const bloom = await loadBloom({ tempo, settings: { mode: 7, rate, strumCurve, bass: false, sound: 0, feel: 0, spread: 0 } });
+        const bloom = await loadBloom({ tempo, settings: { arpUnified: true, strum2Removed: true, mode: 5, rate, strumCurve, bass: false, sound: 0, feel: 0, spread: 0 } });
         const { b } = bloom;
         b.midi.length = 0;
         bloom.pad(0, 0, true, 100);
@@ -192,7 +196,7 @@ test('SYNC STRUM spans exactly one tempo-synced rate step and honors curves', as
     assert.ok(qAcc[1] < qLin[1], `ACCEL curve bends timing (${qAcc[1]} < ${qLin[1]})`);
 
     // Holding a pad in SYNC STRUM plays a single strum without repeating
-    const bloom = await loadBloom({ tempo: 240, settings: { mode: 7, rate: 3, strumCurve: 0, bass: false, sound: 0, feel: 0, spread: 0 } });
+    const bloom = await loadBloom({ tempo: 240, settings: { arpUnified: true, strum2Removed: true, mode: 5, rate: 3, strumCurve: 0, bass: false, sound: 0, feel: 0, spread: 0 } });
     const { b } = bloom;
     b.midi.length = 0;
     bloom.pad(0, 0, true, 100);

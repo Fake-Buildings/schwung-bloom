@@ -7,7 +7,7 @@ const { b } = bloom;
 
 test('a saved step plays at the velocity its chord was played with', async () => {
     bloom.pad(0, 0, true, 45); await bloom.run(40);
-    bloom.button(CC.SHIFT); bloom.step(0); bloom.step(0, false); bloom.button(CC.SHIFT, false); await bloom.run(20);
+    bloom.button(CC.SHIFT); bloom.step(0); bloom.step(0, false); bloom.button(CC.SHIFT); await bloom.run(20);
     bloom.pad(0, 0, false); await bloom.run(200);
     b.midi.length = 0;
     bloom.step(0); await bloom.run(40);

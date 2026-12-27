@@ -20,7 +20,7 @@ test('euclidPattern generates classic Euclidean rhythms and rotations', () => {
 });
 
 test('EUCL RHYTHM and EUCL METER trigger multi-lane notes and release cleanly', async () => {
-    const bloom = await loadBloom({ tempo: 240, settings: { arpUnified: true, mode: 7, rate: 7, bass: false, sound: 0, prob: 100 } });
+    const bloom = await loadBloom({ tempo: 240, settings: { arpUnified: true, strum2Removed: true, mode: 6, rate: 7, bass: false, sound: 0, prob: 100 } });
     const { b } = bloom;
 
     // Hold C major in EUCL RHYTHM (mode 7)
@@ -46,7 +46,7 @@ test('EUCL RHYTHM and EUCL METER trigger multi-lane notes and release cleanly', 
 });
 
 test('Mute and Sample knobs edit Euclidean Steps, Events, Rotate, and Timing live', async () => {
-    const bloom = await loadBloom({ tempo: 240, settings: { mode: 8, rate: 7, bass: false, sound: 0, prob: 100 } });
+    const bloom = await loadBloom({ tempo: 240, settings: { arpUnified: true, strum2Removed: true, mode: 7, rate: 7, bass: false, sound: 0, prob: 100 } });
     const { b } = bloom;
 
     // Mute knob 1 (L1 Steps) down, knob 5 (L1 Events) down to OFF
@@ -57,7 +57,7 @@ test('Mute and Sample knobs edit Euclidean Steps, Events, Rotate, and Timing liv
     bloom.turn(KNOB(5), -20); // -> 0 (OFF)
     await bloom.run(40);
     assert.ok(b.spoken.some(s => /L1 EVENTS, OFF/.test(s)), b.spoken.slice(-2).join(' / '));
-    bloom.button(CC_MUTE, false);
+    bloom.button(CC_MUTE);
 
     // Sample knob 1 (L1 Rotate), knob 5 (L1 Timing)
     bloom.button(CC_SAMPLE);
@@ -67,7 +67,7 @@ test('Mute and Sample knobs edit Euclidean Steps, Events, Rotate, and Timing liv
     bloom.turn(KNOB(5), 2);
     await bloom.run(40);
     assert.ok(b.spoken.some(s => /L1 TIMING, 3\/2X/.test(s)), b.spoken.slice(-2).join(' / '));
-    bloom.button(CC_SAMPLE, false);
+    bloom.button(CC_SAMPLE);
 });
 
 test('Probability (Shift + Knob 7) at 0% silences modes and at 50% keeps chord anchor', async () => {
@@ -84,7 +84,7 @@ test('Probability (Shift + Knob 7) at 0% silences modes and at 50% keeps chord a
     // Raise probability to 50% via Shift + Knob 7 (20 detents = 10 steps * 5% = 50%)
     bloom.button(CC.SHIFT);
     bloom.turn(KNOB(7), 20);
-    bloom.button(CC.SHIFT, false);
+    bloom.button(CC.SHIFT);
     await bloom.run(40);
     assert.ok(b.spoken.some(s => /PROBABILITY, 50%/.test(s)), b.spoken.slice(-2).join(' / '));
 

@@ -32,7 +32,7 @@ test('a colour let go during a recording does not stay down', async () => {
     bloom.button(CC.CAPTURE); bloom.button(CC.CAPTURE, false); await bloom.run(100);
     bloom.button(CC.PLAY); bloom.button(CC.PLAY, false); await bloom.run(100);
     bloom.pad(2, 3); await bloom.run(20);
-    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.REC, false); bloom.button(CC.SHIFT, false); await bloom.run(200);
+    bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.REC, false); bloom.button(CC.SHIFT); await bloom.run(200);
     bloom.pad(2, 3, false); await bloom.run(50);
     bloom.button(CC.REC); bloom.button(CC.REC, false); await bloom.run(1500);
     bloom.pad(0, 3); await bloom.run(40); bloom.pad(0, 3, false); await bloom.run(40);

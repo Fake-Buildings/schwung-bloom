@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadBloom, CC } from './harness.mjs';
 
 const KNOB = k => CC.KNOB1 + k - 1;
-const shiftTurn = async (bloom, k, detents) => { bloom.button(CC.SHIFT); bloom.turn(KNOB(k), detents); bloom.button(CC.SHIFT, false); await bloom.run(50); };
+const shiftTurn = async (bloom, k, detents) => { bloom.button(CC.SHIFT); bloom.turn(KNOB(k), detents); bloom.button(CC.SHIFT); await bloom.run(50); };
 const onsOf = b => b.midi.filter(m => m.on && m.note >= 48);
 
 test('strum direction: up, down, and alternating', async () => {

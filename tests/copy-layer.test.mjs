@@ -8,7 +8,7 @@ const KNOB = k => CC.KNOB1 + k - 1;
 const copyTurn = async (bloom, k, detents) => {
     bloom.button(CC_COPY);
     bloom.turn(KNOB(k), detents);
-    bloom.button(CC_COPY, false);
+    bloom.button(CC_COPY);
     await bloom.run(80);
 };
 const onsOf = b => b.midi.filter(m => m.on && m.note >= 48);
@@ -31,7 +31,7 @@ test('Menu + Copy shows updated COPY + KNOBS map and knobs 4-8 are free', async 
     bloom.turn(KNOB(8), 4);
     await bloom.run(50);
     assert.equal(b.spoken.length, 0, 'unassigned Copy knobs stay silent');
-    bloom.button(CC_COPY, false);
+    bloom.button(CC_COPY);
 });
 
 test('Velocity to strum speed (Settings) scales span for HARD=FAST and SOFT=FAST', async () => {
@@ -82,7 +82,7 @@ test('Loop Chord toggles via Copy + Knob 1, retriggers held chords, and supports
     // Step length reaches 8 BARS (32 beats) on Shift + Knob 4
     bloom.button(CC.SHIFT);
     for (let i = 0; i < 14; i++) bloom.turn(KNOB(4), 4);
-    bloom.button(CC.SHIFT, false);
+    bloom.button(CC.SHIFT);
     await bloom.run(60);
     assert.ok(b.spoken.some(s => /8 BARS/.test(s)), b.spoken.slice(-4).join(' / '));
 
@@ -109,7 +109,6 @@ test('Mute and Sample buttons expose Euclidean by-parameter layers and Mute + Tr
     assert.match(bloom.text(), /MUTE \+ KNOBS/);
     assert.match(bloom.text(), /L1 STP 8/);
     assert.match(bloom.text(), /L1 EV 3/);
-    bloom.button(CC_MUTE, false);
     bloom.button(CC_SAMPLE);
     await bloom.run(50);
     assert.match(bloom.text(), /SAMPLE \+ KNOBS/);
@@ -120,14 +119,14 @@ test('Mute and Sample buttons expose Euclidean by-parameter layers and Mute + Tr
     bloom.turn(KNOB(1), 2);
     await bloom.run(50);
     assert.ok(b.spoken.some(s => /L1 ROTATE, ROT 1/.test(s)), b.spoken.slice(-2).join(' / '));
-    bloom.button(CC_SAMPLE, false);
+    bloom.button(CC_SAMPLE);
 
     // Mute + Track 1 still sends track mute combo to Move
     b.controls.length = 0;
     bloom.button(CC_MUTE);
     bloom.button(CC_TRACK1);
     bloom.button(CC_TRACK1, false);
-    bloom.button(CC_MUTE, false);
+    bloom.button(CC_MUTE);
     await bloom.run(100);
     assert.ok(b.controls.includes(CC_TRACK1), 'Mute + T1 pressed Track 1');
 });
