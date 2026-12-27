@@ -97,7 +97,7 @@ test('Loop Chord toggles via Copy + Knob 1, retriggers held chords, and supports
     assert.doesNotMatch(bloom.text(), /STRUM GRAPH/);
 });
 
-test('Mute and Sample buttons act as blank shift layers and Mute + Track still mutes', async () => {
+test('Mute and Sample buttons expose Euclidean by-parameter layers and Mute + Track still mutes', async () => {
     const CC_MUTE = 88, CC_TRACK1 = 43;
     const bloom = await loadBloom({ settings: { mode: 0, bass: false, sound: 0 } });
     const { b } = bloom;
@@ -107,15 +107,19 @@ test('Mute and Sample buttons act as blank shift layers and Mute + Track still m
     bloom.button(CC_MUTE);
     await bloom.run(50);
     assert.match(bloom.text(), /MUTE \+ KNOBS/);
+    assert.match(bloom.text(), /L1 STP 8/);
+    assert.match(bloom.text(), /L1 EV 3/);
     bloom.button(CC_MUTE, false);
     bloom.button(CC_SAMPLE);
     await bloom.run(50);
     assert.match(bloom.text(), /SAMPLE \+ KNOBS/);
+    assert.match(bloom.text(), /L1 ROT 0/);
+    assert.match(bloom.text(), /L1 1X/);
     bloom.button(CC.MENU, false);
     b.spoken.length = 0;
-    bloom.turn(KNOB(1), 4);
+    bloom.turn(KNOB(1), 2);
     await bloom.run(50);
-    assert.equal(b.spoken.length, 0, 'blank Sample knob stays silent');
+    assert.ok(b.spoken.some(s => /L1 ROTATE, ROT 1/.test(s)), b.spoken.slice(-2).join(' / '));
     bloom.button(CC_SAMPLE, false);
 
     // Mute + Track 1 still sends track mute combo to Move

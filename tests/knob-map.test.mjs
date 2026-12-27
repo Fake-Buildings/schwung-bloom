@@ -137,8 +137,13 @@ test('new knob order: Octaves (4), Voicing (5), Curve (6), Ramp (7), Feel (8), S
     assert.ok(spoke(/^STRUM MOVEMENT, ROUND/), b.spoken.slice(-2).join(' / '));
     await shiftTurn(6, -4);
 
-    b.spoken.length = 0;
     await shiftTurn(7, 4);
+    assert.ok(spoke(/^PROBABILITY, 100%/), b.spoken.slice(-2).join(' / '));
+    await shiftTurn(7, -4);
+    assert.ok(spoke(/^PROBABILITY, 90%/), b.spoken.slice(-2).join(' / '));
+    await shiftTurn(7, 4);
+
+    b.spoken.length = 0;
     await shiftTurn(8, 4);
-    assert.equal(b.spoken.length, 0, 'Shift + knobs 7-8 are blank and silent');
+    assert.equal(b.spoken.length, 0, 'Shift + knob 8 is blank and silent');
 });

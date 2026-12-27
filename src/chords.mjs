@@ -723,3 +723,34 @@ export function rampFactor(i, total, rampIdx = 0) {
         default: return 1;                                                                 // FLAT
     }
 }
+
+/* ---------- Euclidean sequencer helpers ---------- */
+
+export const EUCL_TIMINGS = [
+    ['1/4X', 4], ['1/2X', 2], ['1X', 1], ['3/2X', 2 / 3], ['2X', 0.5], ['3X', 1 / 3], ['4X', 0.25]
+];
+
+export const DEFAULT_EUCL_LANES = [
+    { steps: 8, events: 3, rot: 0, timing: 2 },
+    { steps: 8, events: 5, rot: 1, timing: 2 },
+    { steps: 12, events: 5, rot: 2, timing: 2 },
+    { steps: 16, events: 7, rot: 0, timing: 2 }
+];
+
+/* Evenly distribute `events` pulses across `steps` slots, rotated right by `rot`. */
+export function euclidPattern(steps, events, rot = 0) {
+    const s = Math.max(1, Math.min(16, Math.round(steps || 1)));
+    const e = Math.max(0, Math.min(s, Math.round(events || 0)));
+    if (e === 0) return new Array(s).fill(false);
+    if (e >= s) return new Array(s).fill(true);
+    const base = new Array(s);
+    for (let i = 0; i < s; i++) {
+        base[i] = i === 0 || Math.floor((i * e) / s) !== Math.floor(((i - 1) * e) / s);
+    }
+    const r = ((Math.round(rot || 0) % s) + s) % s;
+    if (!r) return base;
+    const out = new Array(s);
+    for (let i = 0; i < s; i++) out[i] = base[(i - r + s) % s];
+    return out;
+}
+

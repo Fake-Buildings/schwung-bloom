@@ -18,7 +18,8 @@ import {
     STRUM_DIRS, STRUM_MOVES, STRUM_CURVES, STRUM_RAMPS,
     HARMONIES, VOICINGS, OCTAVES, applyVoicing, stackOctaves,
     orderStrumNotes, curveOffset, rampFactor,
-    SUB_MODES, SLASH_MODES, applySub, slashBassPc
+    SUB_MODES, SLASH_MODES, applySub, slashBassPc,
+    EUCL_TIMINGS, DEFAULT_EUCL_LANES, euclidPattern
 } from './chords.mjs';
 
 const SUB_PAD = 15, SLASH_PAD = 7;
@@ -70,8 +71,8 @@ function applyTheme() {
     Object.assign(COL, colors);
     ledShown.fill(-1);
 }
-const MODES = ['CHORD', 'STRUM', 'STRUM 2OCT', 'SLOP', 'ARP', 'PULSE', 'SYNC STRUM'];
-const M_CHORD = 0, M_STRUM = 1, M_STRUM2 = 2, M_SLOP = 3, M_ARP = 4, M_PULSE = 5, M_SYNC_STRUM = 6;
+const MODES = ['CHORD', 'STRUM', 'STRUM 2OCT', 'SLOP', 'ARP', 'PULSE', 'SYNC STRUM', 'EUCL RHYTHM', 'EUCL METER'];
+const M_CHORD = 0, M_STRUM = 1, M_STRUM2 = 2, M_SLOP = 3, M_ARP = 4, M_PULSE = 5, M_SYNC_STRUM = 6, M_EUCL_RHYTHM = 7, M_EUCL_METER = 8;
 const RATES = [
     ['2 BAR', '2bar'], ['1 BAR', 'bar'], ['1/2', 2],
     ['1/4', 1], ['1/4T', 2 / 3], ['1/8', 0.5], ['1/8T', 1 / 3],
@@ -84,7 +85,7 @@ const OUT_MOVE = 0, OUT_USB = 2;
 const STEP_BEATS = [1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 28, 32];
 const KNOB_NAMES = ['PLAY MODE', 'SPEED', 'DIRECTION', 'OCTAVES', 'VOICING', 'CURVE', 'RAMP', 'FEEL'];
 const SWINGS = [50, 55, 60, 65, 70, 75];
-const SHORT_MODES = ['CHORD', 'STRUM', 'STRUM2', 'SLOP', 'ARP', 'PULSE', 'SYNC'];
+const SHORT_MODES = ['CHORD', 'STRUM', 'STRUM2', 'SLOP', 'ARP', 'PULSE', 'SYNC', 'E-RHYT', 'E-METR'];
 const GATES = [0.25, 0.5, 0.75, 1];
 const VEL_STRUMS = ['OFF', 'HARD=FAST', 'SOFT=FAST'];
 // Row 4 (top, row === 3, ids 0..7): add9, add11, add13, #11, b9, #9, b13, +1 semitone
@@ -111,7 +112,9 @@ const cfg = {
     gate: 1, strumDir: 0, swing: 0,
     strumMove: 0, strumCurve: 0, strumRamp: 0, strumSeed: 1,
     velStrum: 0, loopChord: false, arpUnified: true, voicingSplit: true,
-    subMode: 0, slashMode: 0
+    subMode: 0, slashMode: 0,
+    prob: 100,
+    eucl: DEFAULT_EUCL_LANES.map(l => ({ ...l }))
 };
 
 const st = {
@@ -230,6 +233,16 @@ function loadState() {
     cfg.loopChord = !!cfg.loopChord;
     cfg.subMode = clamp(cfg.subMode, 0, SUB_MODES.length - 1);
     cfg.slashMode = clamp(cfg.slashMode, 0, SLASH_MODES.length - 1);
+    cfg.prob = clamp(Number.isFinite(cfg.prob) ? Math.round(cfg.prob) : 100, 0, 100);
+    const rawEucl = Array.isArray(saved && saved.eucl) ? saved.eucl : [];
+    cfg.eucl = DEFAULT_EUCL_LANES.map((def, i) => {
+        const l = rawEucl[i] && typeof rawEucl[i] === 'object' ? rawEucl[i] : def;
+        const steps = clamp(Math.round(Number(l.steps) || def.steps), 1, 16);
+        const events = clamp(l.events != null ? Math.round(Number(l.events)) : def.events, 0, steps);
+        const rot = clamp(l.rot != null ? Math.round(Number(l.rot)) : def.rot, 0, steps - 1);
+        const timing = clamp(l.timing != null ? Math.round(Number(l.timing)) : def.timing, 0, EUCL_TIMINGS.length - 1);
+        return { steps, events, rot, timing };
+    });
     if (cfg.beats && !STEP_BEATS.includes(cfg.beats)) cfg.beats = 0;
     loadMems();
     if (needsArpMigration) {
@@ -492,8 +505,15 @@ function perfFor(m) {
         strumDir: own('strumDir') ?? cfg.strumDir,
         strumCurve: own('strumCurve') ?? cfg.strumCurve,
         strumRamp: own('strumRamp') ?? cfg.strumRamp,
-        strumSeed: own('strumSeed') ?? cfg.strumSeed
+        strumSeed: own('strumSeed') ?? cfg.strumSeed,
+        prob: own('prob') ?? cfg.prob
     };
+}
+
+function passesProb(prob = cfg.prob) {
+    if (prob >= 100) return true;
+    if (prob <= 0) return false;
+    return Math.random() * 100 < prob;
 }
 
 function pickOther(count, last) {
@@ -544,6 +564,7 @@ function playNotes(pad, notes, vel, ch, spread, perf, opts = {}) {
         const isSplit = dirIdx === 9 && seq.length > 1 && !opts.reverse;
         const splitGap = isSplit ? (syncStrum ? Math.min(24, spanMs * 0.3) : 24) : 0;
         seq.forEach((note, i) => {
+            if (spread && !opts.forceStrum && (perf.prob <= 0 || (i > 0 && !passesProb(perf.prob)))) return;
             let dt;
             if (isSplit) {
                 dt = i === 0 ? 0 : Math.min(maxSpan, splitGap + curveOffset(i - 1, seq.length - 1, Math.max(0, spanMs - splitGap), curveIdx));
@@ -560,7 +581,8 @@ function playNotes(pad, notes, vel, ch, spread, perf, opts = {}) {
         st.sounding.set(pad, list);
         return;
     }
-    notes.forEach(note => {
+    notes.forEach((note, i) => {
+        if (spread && (perf.prob <= 0 || (i > 0 && !passesProb(perf.prob)))) return;
         let dt = 0, v = feelVel(vel, perf);
         if (spread && perf.mode === M_SLOP) { dt = Math.random() * 45; v = clamp(Math.round(v * (0.75 + Math.random() * 0.4)), 1, 127); }
         const entry = { ch, note, on: false };
@@ -591,7 +613,8 @@ function stepMs(perf) {
     return beatMs() * beats;
 }
 function isArpMode(perf = cfg) { return perf.mode === M_ARP || perf.mode === M_PULSE; }
-function usesRate(perf = cfg) { return isArpMode(perf) || perf.mode === M_SYNC_STRUM; }
+function isEuclidMode(perf = cfg) { return perf.mode === M_EUCL_RHYTHM || perf.mode === M_EUCL_METER; }
+function usesRate(perf = cfg) { return isArpMode(perf) || perf.mode === M_SYNC_STRUM || isEuclidMode(perf); }
 
 function resolveArpParams(notes, perf, altDown = false, voicingCtx = null) {
     const seedVal = perf.strumSeed ?? cfg.strumSeed;
@@ -640,6 +663,13 @@ function startArp(pad, notes, vel, ch, perf, bass = null, voicingCtx = null) {
 }
 
 function arpOff(a) {
+    if (a.kind === 'euclid') {
+        a.lanes.forEach(l => {
+            l.on.forEach(n => noteOff(a.ch, n));
+            l.on = [];
+        });
+        return;
+    }
     a.on.forEach(n => noteOff(a.ch, n));
     a.on = [];
     if (a.bassOn) { noteOff(a.bass.ch, a.bass.note); a.bassOn = false; }
@@ -651,9 +681,127 @@ function stopArp() {
     st.arp = null;
 }
 
+function euclidLaneNotes(ordered, laneIdx, moveIdx) {
+    const N = ordered.length;
+    if (!N) return [];
+    if (moveIdx === 1) return ordered.slice(); // ROUND: every lane walks the full chord
+    if (moveIdx === 2) { // WINDOW: sliding 2-note slice
+        if (N === 1) return [ordered[0]];
+        return [ordered[laneIdx % N], ordered[(laneIdx + 1) % N]];
+    }
+    // NORMAL: dedicated chord voice per lane
+    const base = ordered[laneIdx % N];
+    return [laneIdx >= N ? Math.min(127, base + 12) : base];
+}
+
+function euclidStepMs(laneCfg, perf) {
+    const factor = EUCL_TIMINGS[clamp(laneCfg.timing, 0, EUCL_TIMINGS.length - 1)][1];
+    if (perf.mode === M_EUCL_RHYTHM) {
+        return Math.max(20, (stepMs(perf) * 4 * factor) / Math.max(1, laneCfg.steps));
+    }
+    return Math.max(20, stepMs(perf) * factor);
+}
+
+function buildEuclidLaneState(laneCfg, ordered, laneIdx, moveIdx, now, prevLane = null) {
+    const pattern = euclidPattern(laneCfg.steps, laneCfg.events, laneCfg.rot);
+    const notes = euclidLaneNotes(ordered, laneIdx, moveIdx);
+    if (prevLane) {
+        return {
+            ...prevLane,
+            pattern,
+            notes,
+            steps: laneCfg.steps,
+            events: laneCfg.events,
+            step: prevLane.step % Math.max(1, laneCfg.steps)
+        };
+    }
+    return {
+        idx: laneIdx,
+        pattern,
+        notes,
+        steps: laneCfg.steps,
+        events: laneCfg.events,
+        step: 0,
+        ev: 0,
+        noteIdx: moveIdx === 1 ? laneIdx : 0,
+        k: 0,
+        next: now,
+        on: [],
+        offAt: 0
+    };
+}
+
+function startEuclid(pad, notes, vel, ch, perf, voicingCtx = null) {
+    stopArp();
+    const now = Date.now();
+    const resolved = resolveArpParams(notes, perf, false, voicingCtx);
+    const moveIdx = cfg.strumMove;
+    const lanes = cfg.eucl.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, moveIdx, now));
+    st.arp = {
+        kind: 'euclid',
+        pad, base: notes, notes: resolved.notes, ch, vel, perf, voicingCtx,
+        spreadIdx: resolved.spreadIdx, octIdx: resolved.octIdx, dirIdx: resolved.dirIdx,
+        curveIdx: resolved.curveIdx, rampIdx: resolved.rampIdx, moveIdx,
+        lanes,
+        resetAt: cfg.beats > 0 ? now + cfg.beats * beatMs() : 0
+    };
+}
+
+function tickEuclid(a) {
+    const now = Date.now();
+    if (cfg.beats > 0 && a.resetAt && now >= a.resetAt) {
+        a.lanes.forEach(l => {
+            l.on.forEach(n => noteOff(a.ch, n));
+            l.on = [];
+            l.offAt = 0;
+            l.step = 0;
+            l.ev = 0;
+            l.k = 0;
+            l.next = now;
+        });
+        a.resetAt = now + cfg.beats * beatMs();
+    }
+    const sw = SWINGS[cfg.swing] / 100;
+    const gate = clamp(a.perf.gate != null ? a.perf.gate : cfg.gate, 0.1, 0.98);
+    const prob = a.perf.prob != null ? a.perf.prob : cfg.prob;
+    for (let li = 0; li < a.lanes.length; li++) {
+        const l = a.lanes[li];
+        const lc = cfg.eucl[li];
+        if (l.on.length && l.offAt && now >= l.offAt) {
+            l.on.forEach(n => noteOff(a.ch, n));
+            l.on = [];
+            l.offAt = 0;
+        }
+        if (now < l.next) continue;
+        const baseStep = euclidStepMs(lc, a.perf);
+        const stepLen = 2 * baseStep * (l.k++ % 2 ? 1 - sw : sw);
+        const hit = l.pattern[l.step % l.pattern.length];
+        if (hit && l.notes.length && passesProb(prob)) {
+            if (l.on.length) { l.on.forEach(n => noteOff(a.ch, n)); l.on = []; }
+            const note = l.notes[l.noteIdx % l.notes.length];
+            l.noteIdx = (l.noteIdx + 1) % l.notes.length;
+            const totalEv = Math.max(1, l.events);
+            const evIdx = l.ev % totalEv;
+            const curveBoost = a.curveIdx === 0 || totalEv <= 1
+                ? 1
+                : clamp(0.75 + 0.5 * (curveOffset(evIdx + 1, totalEv + 1, 1, a.curveIdx) - curveOffset(evIdx, totalEv + 1, 1, a.curveIdx)) * totalEv, 0.6, 1.3);
+            const ramped = a.vel * rampFactor(evIdx, totalEv, a.rampIdx) * curveBoost;
+            noteOn(a.ch, note, feelVel(ramped, a.perf));
+            l.on = [note];
+            l.offAt = now + Math.max(15, stepLen * gate);
+            l.ev = (l.ev + 1) % totalEv;
+        }
+        l.step = (l.step + 1) % Math.max(1, l.steps);
+        const jitter = a.perf.feel ? (Math.random() * 2 - 1) * a.perf.feel * 2 : 0;
+        l.next += Math.max(15, stepLen + jitter);
+        if (l.next < now) l.next = now + baseStep;
+    }
+}
+
 function tickArp() {
     const a = st.arp;
     if (!a) return;
+    if (a.kind === 'euclid') { tickEuclid(a); return; }
     const now = Date.now();
     if ((a.on.length || a.bassOn) && a.offAt && now >= a.offAt) arpOff(a);
     if (now < a.next) return;
@@ -661,12 +809,15 @@ function tickArp() {
     const sw = SWINGS[cfg.swing] / 100;
     const baseLen = 2 * stepMs(a.perf) * (a.k++ % 2 ? 1 - sw : sw);
     const gate = clamp(a.perf.gate != null ? a.perf.gate : cfg.gate, 0.1, 0.98);
+    const prob = a.perf.prob != null ? a.perf.prob : cfg.prob;
     if (a.perf.mode === M_PULSE) {
         arpOff(a);
-        a.on = a.base.slice();
-        a.on.forEach(n => noteOn(a.ch, n, feelVel(a.vel, a.perf)));
-        if (a.bass) { noteOn(a.bass.ch, a.bass.note, feelVel(a.vel, a.perf)); a.bassOn = true; }
-        a.offAt = now + Math.max(15, baseLen * Math.min(gate, 0.9));
+        if (passesProb(prob)) {
+            a.on = a.base.slice();
+            a.on.forEach(n => noteOn(a.ch, n, feelVel(a.vel, a.perf)));
+            if (a.bass) { noteOn(a.bass.ch, a.bass.note, feelVel(a.vel, a.perf)); a.bassOn = true; }
+            a.offAt = now + Math.max(15, baseLen * Math.min(gate, 0.9));
+        }
         a.next += baseLen;
     } else {
         arpOff(a);
@@ -678,10 +829,12 @@ function tickArp() {
             ? 1
             : clamp(0.45 + Math.abs(curveOffset(idx + 1, N + 1, N, a.curveIdx) - curveOffset(idx, N + 1, N, a.curveIdx)) * 0.55, 0.35, 2.2);
         const len = baseLen * warp;
-        const ramped = a.vel * rampFactor(idx, N, a.rampIdx);
-        noteOn(a.ch, n, feelVel(ramped, a.perf));
-        a.on = [n];
-        a.offAt = now + Math.max(15, len * gate);
+        if (passesProb(prob)) {
+            const ramped = a.vel * rampFactor(idx, N, a.rampIdx);
+            noteOn(a.ch, n, feelVel(ramped, a.perf));
+            a.on = [n];
+            a.offAt = now + Math.max(15, len * gate);
+        }
         a.i++;
         if (a.i >= N) {
             a.i = 0;
@@ -737,7 +890,7 @@ function heldTypeValues(basePc, baseQ) {
 
 /* Voicing (note placement) then octave stacking (1-5 octaves or harp spread). */
 function spreadNotes(notes, perf, voicingCtx = null) {
-    if (perf.mode === M_ARP) return notes;
+    if (perf.mode === M_ARP || isEuclidMode(perf)) return notes;
     const randIdx = VOICINGS.length - 1;
     const sp = perf.spread === randIdx ? (st.lastRandSpread = pickOther(randIdx, st.lastRandSpread)) : perf.spread;
     const octIdx = perf.octaves ?? cfg.octaves;
@@ -803,14 +956,15 @@ function soundChord(pad, c, vel, perf = perfFor(null)) {
         else {
             let outNotes = [];
             if (parts.chords) {
-                if (isArpMode(perf)) startArp(pad, notes, vel, ch, perf, null, vCtx);
+                if (isEuclidMode(perf)) startEuclid(pad, notes, vel, ch, perf, vCtx);
+                else if (isArpMode(perf)) startArp(pad, notes, vel, ch, perf, null, vCtx);
                 else {
                     outNotes = perf.mode === M_STRUM2 ? notes.concat(notes.map(n => n + 12).filter(n => n <= 127)) : notes;
                     playNotes(pad, outNotes, vel, ch, true, perf);
                 }
             }
             if (bass) playNotes(pad, [bass.note], vel, bass.ch, false, perf);
-            if (cfg.loopChord && !st.bounce && !st.player && !isArpMode(perf) && pad !== PLAYER_PAD && (outNotes.length || bass)) {
+            if (cfg.loopChord && !st.bounce && !st.player && !isArpMode(perf) && !isEuclidMode(perf) && pad !== PLAYER_PAD && (outNotes.length || bass)) {
                 startChordLoop(pad, outNotes, vel, ch, perf, bass);
             }
         }
@@ -1739,6 +1893,7 @@ function showBassSetup() {
 }
 
 function speedLabel(perf) {
+    if (perf.mode === M_EUCL_RHYTHM) return RATES[perf.rate][0] + 'C';
     if (usesRate(perf)) return RATES[perf.rate][0];
     return perf.mode === M_STRUM || perf.mode === M_STRUM2 ? perf.strumMs + ' MS' : '-';
 }
@@ -1784,10 +1939,10 @@ function cycle(options, cur, dir) {
  * that step). With Shift/Copy/Mute/Sample they address secondary layers. Holding Menu shows
  * what the eight knobs do; tapping it opens Settings, for what is set once per Set.
  */
-const SHIFT_KNOB_NAMES = ['HARMONY', 'SWING', 'SEED', 'STEP LENGTH', 'GATE', 'STRUM MOVEMENT', '', ''];
+const SHIFT_KNOB_NAMES = ['HARMONY', 'SWING', 'SEED', 'STEP LENGTH', 'GATE', 'STRUM MOVEMENT', 'PROBABILITY', ''];
 const COPY_KNOB_NAMES = ['LOOP CHORD', 'SUB MODE', 'SLASH BASS', '', '', '', '', ''];
-const MUTE_KNOB_NAMES = ['', '', '', '', '', '', '', ''];
-const SAMPLE_KNOB_NAMES = ['', '', '', '', '', '', '', ''];
+const MUTE_KNOB_NAMES = ['L1 STEPS', 'L2 STEPS', 'L3 STEPS', 'L4 STEPS', 'L1 EVENTS', 'L2 EVENTS', 'L3 EVENTS', 'L4 EVENTS'];
+const SAMPLE_KNOB_NAMES = ['L1 ROTATE', 'L2 ROTATE', 'L3 ROTATE', 'L4 ROTATE', 'L1 TIMING', 'L2 TIMING', 'L3 TIMING', 'L4 TIMING'];
 const SCALE_CHOICES = ['MAJOR', 'MINOR', 'DORIAN', 'MIXOLYDIAN', 'LYDIAN', 'PHRYGIAN', 'LOCRIAN', 'HARMONIC MINOR', 'MELODIC MINOR', 'HARMONIC MAJOR'];
 
 const freeKnob = k =>
@@ -1810,11 +1965,12 @@ function knobTitle(k) {
 function knobValue(k) {
     if (st.shift) return shiftValue(k);
     if (st.copy) return copyValue(k);
-    if (st.mute || st.sample) return '';
+    if (st.mute) return muteValue(k);
+    if (st.sample) return sampleValue(k);
     const g = perfFor(null);
     switch (k) {
         case 0: return MODES[cfg.mode];
-        case 1: return usesRate() ? RATES[cfg.rate][0] + ' @ ' + Math.round(st.tempo) : cfg.strumMs + ' MS';
+        case 1: return usesRate() ? (cfg.mode === M_EUCL_RHYTHM ? RATES[cfg.rate][0] + ' CYC @ ' + Math.round(st.tempo) : RATES[cfg.rate][0] + ' @ ' + Math.round(st.tempo)) : cfg.strumMs + ' MS';
         case 2: return STRUM_DIRS[cfg.strumDir];
         case 3: return octavesLabel(g);
         case 4: return voicingLabelOf(g);
@@ -1833,8 +1989,19 @@ function shiftValue(k) {
         case 3: return beatsLabel(memBeats(null));
         case 4: return gateLabel(cfg.gate);
         case 5: return STRUM_MOVES[cfg.strumMove];
+        case 6: return cfg.prob + '%';
     }
     return '';
+}
+
+function muteValue(k) {
+    const lane = cfg.eucl[k & 3];
+    return k < 4 ? lane.steps + ' ST' : (lane.events === 0 ? 'OFF' : lane.events + '/' + lane.steps);
+}
+
+function sampleValue(k) {
+    const lane = cfg.eucl[k & 3];
+    return k < 4 ? 'ROT ' + lane.rot : EUCL_TIMINGS[lane.timing][0];
 }
 
 function copyValue(k) {
@@ -1853,7 +2020,7 @@ function knobMap() {
             [('HRM ' + HARMONIES[cfg.harmony]).slice(0, 10), cfg.harmony !== 0], ['SWING ' + swingLabel(), cfg.swing !== 0],
             ['SEED #' + cfg.strumSeed, cfg.strumSeed !== 1], [beatsLabel(memBeats(null)), false],
             ['GATE ' + gateLabel(cfg.gate), cfg.gate !== 1], [('MOV ' + STRUM_MOVES[cfg.strumMove]).slice(0, 10), cfg.strumMove !== 0],
-            ['---', false], ['---', false]
+            ['PROB ' + cfg.prob + '%', cfg.prob !== 100], ['---', false]
         ];
     }
     if (st.copy) {
@@ -1864,9 +2031,17 @@ function knobMap() {
             ['---', false], ['---', false], ['---', false], ['---', false], ['---', false]
         ];
     }
-    if (st.mute || st.sample) {
-        return [['---', false], ['---', false], ['---', false], ['---', false],
-                ['---', false], ['---', false], ['---', false], ['---', false]];
+    if (st.mute) {
+        return [
+            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' STP ' + l.steps, l.steps !== DEFAULT_EUCL_LANES[i].steps]),
+            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' EV ' + l.events, l.events !== DEFAULT_EUCL_LANES[i].events])
+        ];
+    }
+    if (st.sample) {
+        return [
+            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' ROT ' + l.rot, l.rot !== DEFAULT_EUCL_LANES[i].rot]),
+            ...cfg.eucl.map((l, i) => ['L' + (i + 1) + ' ' + EUCL_TIMINGS[l.timing][0], l.timing !== DEFAULT_EUCL_LANES[i].timing])
+        ];
     }
     const g = perfFor(null);
     return [
@@ -1883,7 +2058,8 @@ function knob(k, delta) {
     if (freeKnob(k)) return;
     if (st.shift) shiftKnob(k, delta);
     else if (st.copy) copyKnob(k, delta);
-    else if (st.mute || st.sample) return;
+    else if (st.mute) muteKnob(k, delta);
+    else if (st.sample) sampleKnob(k, delta);
     else playKnob(k, delta);
 }
 
@@ -1905,13 +2081,52 @@ function shiftKnob(k, delta) {
         toast(knobTitle(k), knobValue(k));
         return;
     }
+    if (k === 6) {
+        const dir = knobSteps(8 + k, delta, 2);
+        if (!dir) { toast(knobTitle(k), knobValue(k)); return; }
+        cfg.prob = clamp(cfg.prob + dir * 5, 0, 100);
+        if (st.arp) refreshArp();
+        cfg.dirtyAt = Date.now();
+        toast(knobTitle(k), knobValue(k));
+        return;
+    }
     const dir = knobSteps(8 + k, delta, 4);
     if (!dir) { toast(knobTitle(k), knobValue(k)); return; }
     if (k === 0) { cfg.harmony = clamp(cfg.harmony + dir, 0, HARMONIES.length - 1); replayHeld(); }
     else if (k === 1) cfg.swing = clamp(cfg.swing + dir, 0, SWINGS.length - 1);
-    else if (k === 3) cfg.beats = cycle(STEP_BEATS, memBeats(null), dir);
+    else if (k === 3) {
+        cfg.beats = cycle(STEP_BEATS, memBeats(null), dir);
+        if (st.arp && st.arp.kind === 'euclid') st.arp.resetAt = Date.now() + cfg.beats * beatMs();
+    }
     else if (k === 4) { cfg.gate = cycle(GATES, cfg.gate, dir); if (st.arp) refreshArp(); }
     else if (k === 5) { cfg.strumMove = clamp(cfg.strumMove + dir, 0, STRUM_MOVES.length - 1); if (st.arp) refreshArp(); }
+    cfg.dirtyAt = Date.now();
+    toast(knobTitle(k), knobValue(k));
+}
+
+function muteKnob(k, delta) {
+    const dir = knobSteps(24 + k, delta, 2);
+    if (!dir) { toast(knobTitle(k), knobValue(k)); return; }
+    const l = cfg.eucl[k & 3];
+    if (k < 4) {
+        l.steps = clamp(l.steps + dir, 1, 16);
+        if (l.events > l.steps) l.events = l.steps;
+        if (l.rot >= l.steps) l.rot = l.steps - 1;
+    } else {
+        l.events = clamp(l.events + dir, 0, l.steps);
+    }
+    if (st.arp && st.arp.kind === 'euclid') refreshArp();
+    cfg.dirtyAt = Date.now();
+    toast(knobTitle(k), knobValue(k));
+}
+
+function sampleKnob(k, delta) {
+    const dir = knobSteps(32 + k, delta, 2);
+    if (!dir) { toast(knobTitle(k), knobValue(k)); return; }
+    const l = cfg.eucl[k & 3];
+    if (k < 4) l.rot = ((l.rot + dir) % l.steps + l.steps) % l.steps;
+    else l.timing = clamp(l.timing + dir, 0, EUCL_TIMINGS.length - 1);
+    if (st.arp && st.arp.kind === 'euclid') refreshArp();
     cfg.dirtyAt = Date.now();
     toast(knobTitle(k), knobValue(k));
 }
@@ -2062,7 +2277,7 @@ function refreshArp() {
     if (!a || a.pad >= 32) return;
     a.perf = {
         ...a.perf, rate: cfg.rate, spread: cfg.spread, octaves: cfg.octaves, harmony: cfg.harmony,
-        strumMs: cfg.strumMs, gate: cfg.gate, feel: cfg.feel,
+        strumMs: cfg.strumMs, gate: cfg.gate, feel: cfg.feel, prob: cfg.prob,
         strumDir: cfg.strumDir, strumCurve: cfg.strumCurve, strumRamp: cfg.strumRamp, strumSeed: cfg.strumSeed
     };
     if (a.perf.mode === M_PULSE) return;
@@ -2073,6 +2288,11 @@ function refreshArp() {
     a.dirIdx = resolved.dirIdx;
     a.curveIdx = resolved.curveIdx;
     a.rampIdx = resolved.rampIdx;
+    if (a.kind === 'euclid') {
+        a.moveIdx = cfg.strumMove;
+        const now = Date.now();
+        a.lanes = cfg.eucl.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, a.moveIdx, now, a.lanes[li]));
+    }
 }
 
 function playKnob(k, delta) {
