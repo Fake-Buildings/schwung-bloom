@@ -27,9 +27,9 @@ const CC = {
   TRACK1: 43
 };
 
-const KNOB_LABELS = ['Mode', 'Speed', 'Dir', 'Curve', 'Spread', 'Ramp', 'Feel', 'Seed'];
-const COLOUR_LABELS = ['SUS2', 'SUS4', 'DIM', 'AUG', '7', 'MAJ7', '6', 'ADD9'];
-const MOD_LABELS = ['-1', '+1', 'b9', '#9', 'ADD11', '#11', 'ADD13', 'b13'];
+const KNOB_LABELS = ['Mode', 'Speed', 'Dir', 'Octaves', 'Voicing', 'Curve', 'Ramp', 'Feel'];
+const COLOUR_LABELS = ['ADD9', 'ADD11', 'ADD13', '#11', 'b9', '#9', 'b13', '+1'];
+const MOD_LABELS = ['SUS2', 'SUS4', '6', 'MAJ7', '7', 'DIM', 'AUG', '-1'];
 const MAJOR_KEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
 const MINOR_KEYS = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'];
 const ROOT_NAMES = ['C', 'D', 'E', 'F', 'G', 'A', 'B', 'C'];
@@ -112,7 +112,7 @@ const host = createBloomHost({
     audioStatus.textContent = state === 'running' ? 'Audio ready' : 'Click any pad or button to start audio';
   },
   onExit() {
-    if (audioStatus) audioStatus.textContent = 'Sample pressed — would close Bloom on Move';
+    if (audioStatus) audioStatus.textContent = 'Shift+Back pressed — would close Bloom on Move';
   }
 });
 

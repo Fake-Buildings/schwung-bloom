@@ -10,5 +10,4 @@ test('a bass track with its own MIDI In channel plays bass there, live', async (
     const ons = bloom.b.midi.filter(m => m.on);
     assert.ok(ons.some(m => m.note < 48 && m.ch === 1), 'bass on channel 2');
     assert.ok(ons.filter(m => m.note >= 48).every(m => m.ch === 3), 'chords on channel 4');
-    assert.match(bloom.text(), /BASS T2/);
 });

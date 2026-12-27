@@ -98,10 +98,37 @@ const center = n => n.reduce((a, b) => a + b, 0) / n.length;
  *   ext     Set of '6' | 'm7' | 'M7' | '9'
  *   opts    { oct, voicing, prev (notes of previous chord, for smooth voice-leading) }
  */
+export const HARMONIES = ['TERTIAL', 'QUARTAL', 'DIA 4THS', 'QUINTAL', 'SO WHAT', 'SECUNDAL'];
+
+function diatonicIntervals(pc, keyRoot, scale, stepSize, count) {
+    const sc = Array.isArray(scale) && scale.length >= 5 ? scale : MAJOR;
+    const rel = pcOf(pc - (keyRoot || 0));
+    const idx = sc.indexOf(rel);
+    if (idx < 0) return stepSize === 3 ? [0, 5, 10, 15] : [0, 2, 4, 5];
+    const iv = [];
+    for (let k = 0; k < count; k++) {
+        const pos = idx + k * stepSize;
+        const oct = Math.floor(pos / sc.length);
+        const deg = sc[pos % sc.length];
+        iv.push((deg + oct * 12) - rel);
+    }
+    return iv;
+}
+
 export function buildChord(pc, q, ext, opts = {}) {
     const oct = opts.oct || 0;
-    const baseIv = opts.quartal ? [0, 5, 10, 15] : QUAL[q];
-    const iv = [...new Set([...baseIv, ...[...ext].map(e => EXT[e])])].sort((a, b) => a - b);
+    const harm = opts.quartal ? 1 : (opts.harmony || 0);
+    let baseIv;
+    let suffix = null;
+    if (harm === 1) { baseIv = [0, 5, 10, 15]; suffix = '4th'; }
+    else if (harm === 2) { baseIv = diatonicIntervals(pc, opts.keyRoot, opts.scale, 3, 4); suffix = 'd4th'; }
+    else if (harm === 3) { baseIv = [0, 7, 14]; suffix = '5th'; }
+    else if (harm === 4) { baseIv = [0, 5, 10, 15, 19]; suffix = 'SW'; }
+    else if (harm === 5) { baseIv = diatonicIntervals(pc, opts.keyRoot, opts.scale, 1, 4); suffix = '2nd'; }
+    else { baseIv = QUAL[q]; }
+    const iv = harm === 0
+        ? [...new Set([...baseIv, ...[...ext].map(e => EXT[e])])].sort((a, b) => a - b)
+        : [...new Set(baseIv)].sort((a, b) => a - b);
     const base = iv.map(i => 60 + 12 * oct + pc + i);
     let v = opts.voicing || 0;
     if (opts.prev && opts.prev.length) {
@@ -118,8 +145,8 @@ export function buildChord(pc, q, ext, opts = {}) {
         v += best;
     }
     const notes = invert(base, v).filter(n => n >= 0 && n <= 127);
-    const bass = 36 + 12 * Math.max(-1, Math.min(1, oct)) + (((pc % 12) + 12) % 12);
-    const name = opts.quartal ? NAMES[((pc % 12) + 12) % 12] + '4th' : chordName(pc, q, ext);
+    const bass = 36 + 12 * Math.max(-1, Math.min(1, oct)) + pcOf(pc);
+    const name = suffix ? NAMES[pcOf(pc)] + suffix : chordName(pc, q, ext);
     return { notes, bass, name, voicing: v };
 }
 
@@ -206,8 +233,15 @@ function pickColor(q, dominant, rnd) {
 }
 
 /* Notes, bass and name of a stored chord {pc, q, ext, oct, voicing, open, bassDeg}. */
-export function renderChord(m) {
-    const c = buildChord(m.pc, m.q, new Set(m.ext || []), { oct: m.oct || 0, voicing: m.voicing || 0, quartal: !!m.quartal });
+export function renderChord(m, ctx = {}) {
+    const c = buildChord(m.pc, m.q, new Set(m.ext || []), {
+        oct: m.oct || 0,
+        voicing: m.voicing || 0,
+        quartal: !!m.quartal,
+        harmony: m.harmony != null ? m.harmony : (ctx.harmony || 0),
+        keyRoot: ctx.keyRoot || 0,
+        scale: ctx.scale || MAJOR
+    });
     let notes = c.notes;
     if (m.open && notes.length > 2) notes = notes.map((n, i) => (i % 2 ? n + 12 : n)).filter(n => n <= 127).sort((a, b) => a - b);
     const targetPc = m.slashPc != null ? pcOf(m.slashPc) : pcOf(m.pc + (QUAL[m.q][m.bassDeg || 0] || 0));
@@ -395,6 +429,123 @@ export function seedRand(seed) {
  *   9  HARP 5   open harp spread across 5 octaves
  *   10 RANDOM   random choice each chord (handled in ui.js)
  */
+export const VOICINGS = [
+    'CLOSE', 'OPEN', 'WIDE', 'DROP 2', 'DROP 3', 'DROP 2+4',
+    'SHELL', 'ROOTLESS', 'SPLIT', 'TENTHS', 'POWER', 'CLUSTER', 'UPPER STR',
+    'OPENTUNE', 'RANDOM'
+];
+export const OCTAVES = [
+    '1 OCT', '2 OCT', '3 OCT', '4 OCT', '5 OCT',
+    'HARP 2', 'HARP 3', 'HARP 4', 'HARP 5'
+];
+
+/* Apply a single-chord note placement voicing (0..13; RANDOM=14 picked by caller). */
+export function applyVoicing(notes, voicingIdx = 0, ctx = null) {
+    const base = notes.slice().sort((a, b) => a - b);
+    const n = base.length;
+    if (n <= 1 || voicingIdx === 0) return base;
+    let out;
+    switch (voicingIdx) {
+        case 1: // OPEN: alternating notes lifted +1 oct
+            out = base.map((p, i) => (i % 2 ? p + 12 : p));
+            break;
+        case 2: // WIDE: open + top note lifted +1 extra oct
+            out = base.map((p, i) => (i % 2 ? p + 12 : p));
+            out[out.length - 1] += 12;
+            break;
+        case 3: // DROP 2: 2nd from top dropped an octave
+            out = base.slice();
+            out[n - 2] -= 12;
+            break;
+        case 4: // DROP 3: 3rd from top dropped an octave (fallback to DROP 2 on dyads)
+            out = base.slice();
+            out[Math.max(0, n - 3)] -= 12;
+            break;
+        case 5: // DROP 2+4: 2nd and 4th from top dropped an octave
+            out = base.slice();
+            out[n - 2] -= 12;
+            if (n >= 4) out[n - 4] -= 12;
+            break;
+        case 6: // SHELL: root, 3rd (2nd note), and top/7th
+            out = n >= 3 ? [base[0], base[1], base[n - 1]] : base.slice();
+            break;
+        case 7: // ROOTLESS: drop lowest note
+            out = n >= 3 ? base.slice(1) : base.slice();
+            break;
+        case 8: // SPLIT: bottom two anchored low, upper notes +1 oct
+            out = base.map((p, i) => (i >= 2 ? p + 12 : p));
+            break;
+        case 9: // TENTHS: lift 2nd note (usually the 3rd) +1 oct above root
+            out = base.map((p, i) => (i === 1 ? p + 12 : p));
+            break;
+        case 10: // POWER: root + 5th + octave (strips 3rd)
+            out = [base[0], base[0] + 7, base[0] + 12];
+            break;
+        case 11: { // CLUSTER: fold all notes tightly into [root, root + 11]
+            const lo = base[0];
+            out = base.map(p => lo + (((p - lo) % 12) + 12) % 12);
+            break;
+        }
+        case 12: // UPPER STR: keep lowest note, lift all upper notes +1 oct
+            out = base.map((p, i) => (i === 0 ? p : p + 12));
+            break;
+        case 13: { // OPENTUNE: Open D guitar shape — tonicLow, 5th, root, 3rd, 5th, tonicHigh
+            const hasCtx = ctx && ctx.keyRoot != null && ctx.pc != null;
+            const keyRoot = pcOf(hasCtx ? ctx.keyRoot : base[0]);
+            const oct = (ctx && ctx.oct) || 0;
+            const tonicLow = 48 + keyRoot + 12 * oct;
+            const tonicHigh = 72 + keyRoot + 12 * oct;
+            let root, third, fifth, extras = [];
+            if (hasCtx) {
+                const chordPc = pcOf(ctx.pc);
+                const rel = pcOf(chordPc - keyRoot);
+                // Keep tonicLow <= fifthLow < root < third < fifth <= tonicHigh across the whole scale
+                root = (rel > 6 ? 48 : 60) + keyRoot + rel + 12 * oct;
+                const qIv = QUAL[ctx.q] || QUAL.maj;
+                third = root + (qIv[1] ?? 4);
+                fifth = root + (qIv[2] ?? 7);
+                const corePcs = new Set([pcOf(root), pcOf(third), pcOf(fifth)]);
+                extras = base
+                    .filter(p => !corePcs.has(pcOf(p)))
+                    .map(p => {
+                        let nn = tonicLow + pcOf(p - tonicLow);
+                        if (nn < root) nn += 12;
+                        return nn;
+                    });
+            } else {
+                root = base[0];
+                third = n >= 2 ? base[1] : root + 4;
+                fifth = n >= 3 ? base[2] : root + 7;
+                extras = n > 3 ? base.slice(3) : [];
+            }
+            const fifthLow = fifth - 12;
+            out = [tonicLow, fifthLow, root, third, fifth, ...extras, tonicHigh];
+            break;
+        }
+        default:
+            out = base.slice();
+            break;
+    }
+    return [...new Set(out.filter(p => p >= 0 && p <= 127))].sort((a, b) => a - b);
+}
+
+/* Stack any voiced chord across 1-5 octaves (0..4) or open-fifth HARP 2-5 (5..8). */
+export function stackOctaves(notes, octIdx = 0) {
+    const base = notes.slice().sort((a, b) => a - b);
+    if (!base.length || octIdx === 0) return base;
+    const isHarp = octIdx >= 5;
+    const octs = isHarp ? (octIdx - 3) : (octIdx + 1); // 0..4 -> 1..5, 5..8 -> 2..5
+    const out = [];
+    for (let o = 0; o < octs; o++) {
+        base.forEach((p, i) => {
+            if (isHarp && o === 0 && i === 1 && base.length >= 3) return;
+            const pitch = p + 12 * o;
+            if (pitch <= 127) out.push(pitch);
+        });
+    }
+    return [...new Set(out)].sort((a, b) => a - b);
+}
+
 export function stackChordNotes(notes, spread) {
     const base = notes.slice().sort((a, b) => a - b);
     if (!base.length || spread === 0) return base;

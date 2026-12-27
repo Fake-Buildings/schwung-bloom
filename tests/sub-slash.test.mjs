@@ -65,7 +65,7 @@ test('pad I applies harmonic substitution live and pad K cycles slash bass with 
     // Tap pad I again to toggle off -> back to C
     bloom.pad(1, 7, true, 100); bloom.pad(1, 7, false);
     await bloom.run(40);
-    assert.match(bloom.text(), /\| C \|/);
+    assert.match(bloom.text(), /\| C$/);
 
     // Tap pad K (SLASH, default CYCLE) -> C/E, tap again -> C/G
     bloom.pad(0, 7, true, 100); bloom.pad(0, 7, false);
@@ -79,9 +79,9 @@ test('pad I applies harmonic substitution live and pad K cycles slash bass with 
     await bloom.run(60);
     assert.deepEqual(bloom.hanging(), []);
 
-    // Verify Copy + Knob 4 & 5 change SUB MODE and SLASH BASS
-    await copyTurn(bloom, 4, 3);
+    // Verify Copy + Knob 2 & 3 change SUB MODE and SLASH BASS
+    await copyTurn(bloom, 2, 3);
     assert.ok(b.spoken.some(s => /SUB MODE, TRITONE SUB/.test(s)), b.spoken.slice(-2).join(' / '));
-    await copyTurn(bloom, 5, 4);
+    await copyTurn(bloom, 3, 4);
     assert.ok(b.spoken.some(s => /SLASH BASS, 3RD/.test(s)), b.spoken.slice(-2).join(' / '));
 });

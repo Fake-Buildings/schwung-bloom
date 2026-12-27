@@ -23,7 +23,7 @@ test('strum direction: up, down, and alternating', async () => {
 test('swing makes arp steps long-short', async () => {
     const bloom = await loadBloom({ key: 0, tempo: 120, settings: { mode: 4, rate: 5, bass: false, sound: 0 } });
     const { b } = bloom;
-    await shiftTurn(bloom, 6, 20);
+    await shiftTurn(bloom, 2, 20);
     b.midi.length = 0;
     bloom.pad(0, 0); await bloom.run(1100); bloom.pad(0, 0, false); await bloom.run(40);
     const t = onsOf(b).map(m => m.t);
@@ -32,15 +32,25 @@ test('swing makes arp steps long-short', async () => {
     assert.ok(gaps[0] > gaps[1] * 1.6, 'long then short at 75%: ' + gaps);
 });
 
-test('register keeps pad chords near its pitch', async () => {
+test('harmony, voicing, and octaves shape live chord output independently', async () => {
     const bloom = await loadBloom({ key: 0, settings: { mode: 0, bass: false, sound: 0, smooth: false } });
     const { b } = bloom;
-    const mean = async () => {
+    const play = async () => {
         b.midi.length = 0; bloom.pad(0, 0); await bloom.run(40); bloom.pad(0, 0, false); await bloom.run(40);
-        const n = onsOf(b).map(m => m.note); return n.reduce((x, y) => x + y, 0) / n.length;
+        return onsOf(b).map(m => m.note).sort((x, y) => x - y);
     };
-    await shiftTurn(bloom, 5, 4);
-    assert.ok(Math.abs(await mean() - 52) <= 6, 'LOW');
-    await shiftTurn(bloom, 5, 8);
-    assert.ok(Math.abs(await mean() - 67) <= 6, 'HIGH');
+    const tertial = await play();
+    // Shift + Knob 1 -> QUARTAL (index 1)
+    await shiftTurn(bloom, 1, 4);
+    const quartal = await play();
+    assert.notDeepEqual(quartal, tertial, 'quartal harmony changes intervals');
+    // Return to TERTIAL and test Octaves (Knob 4 -> 2 OCT)
+    await shiftTurn(bloom, 1, -4);
+    bloom.turn(KNOB(4), 4); await bloom.run(50);
+    const twoOct = await play();
+    assert.ok(twoOct.length > tertial.length, '2 OCT stacks additional octave');
+    // Combine with Voicing (Knob 5 -> OPEN)
+    bloom.turn(KNOB(5), 4); await bloom.run(50);
+    const twoOctOpen = await play();
+    assert.notDeepEqual(twoOctOpen, twoOct, 'voicing combines with octaves');
 });
