@@ -730,11 +730,39 @@ export const EUCL_TIMINGS = [
     ['1/4X', 4], ['1/2X', 2], ['1X', 1], ['3/2X', 2 / 3], ['2X', 0.5], ['3X', 1 / 3], ['4X', 0.25]
 ];
 
+export const EUCL_NOTE_MODES = [
+    'VOICE',
+    'VOICE -1 OCT',
+    'VOICE +1 OCT',
+    'ROOT',
+    'LOWEST',
+    'HIGHEST',
+    'ROUND',
+    'ROUND -1 OCT',
+    'ROUND +1 OCT',
+    'WINDOW 2',
+    'WINDOW 3',
+    'PING PONG',
+    'LEAP',
+    'CALL/RESP',
+    'FULL CHORD',
+    'SHELL',
+    'DYAD',
+    'OCT PAIR',
+    'RANDOM',
+    'WALK',
+    'DRIFT'
+];
+
 export const DEFAULT_EUCL_LANES = [
-    { steps: 8, events: 3, rot: 0, timing: 2 },
-    { steps: 8, events: 5, rot: 1, timing: 2 },
-    { steps: 12, events: 5, rot: 2, timing: 2 },
-    { steps: 16, events: 7, rot: 0, timing: 2 }
+    { steps: 8,  events: 3, rot: 0, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 8,  events: 5, rot: 1, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 12, events: 5, rot: 2, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 16, events: 7, rot: 0, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 8,  events: 0, rot: 0, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 8,  events: 0, rot: 0, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 12, events: 0, rot: 0, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 },
+    { steps: 16, events: 0, rot: 0, timing: 2, dir: 0, noteMode: 0, prob: 100, swing: 0 }
 ];
 
 /* Evenly distribute `events` pulses across `steps` slots, rotated right by `rot`. */

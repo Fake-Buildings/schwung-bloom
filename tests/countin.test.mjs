@@ -7,8 +7,10 @@ const bloom = await loadBloom({ tempo: 480, countIn: true, settings: { mode: 0, 
 const { b } = bloom;
 
 test('with count-in, recording starts the chords a bar after Move starts', async () => {
-    bloom.button(CC.CAPTURE); await bloom.run(50);
-    bloom.button(CC.SHIFT); bloom.button(CC.DELETE); bloom.button(CC.DELETE, false); bloom.button(CC.SHIFT);
+    bloom.pad(0, 0); await bloom.run(30); bloom.pad(0, 0, false);
+    bloom.button(CC.SHIFT);
+    for (let s = 0; s < 4; s++) { bloom.step(s); bloom.step(s, false); }
+    bloom.button(CC.SHIFT);
     await bloom.run(50);
     b.midi.length = 0;
     bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT);

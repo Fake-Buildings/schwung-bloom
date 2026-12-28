@@ -11,8 +11,6 @@ const beat = 60000 / 480;
 const until = async (re, ms = 12000) => { const t = Date.now(); while (Date.now() - t < ms && !b.spoken.some(s => re.test(s))) await bloom.run(20); };
 
 test('Play starts, stops and restarts although Schwung echoes the press back', async () => {
-    bloom.button(CC.CAPTURE); await bloom.run(50);
-    bloom.button(CC.PLAY); await bloom.run(100);   // stop Capture's preview
     for (const want of [true, false, true, false]) {
         await bloom.run(250);
         bloom.button(CC.PLAY); bloom.button(CC.PLAY, false); await bloom.run(500);
@@ -21,6 +19,11 @@ test('Play starts, stops and restarts although Schwung echoes the press back', a
 });
 
 test('Shift+Record selects the chord track even when Schwung says it is selected, and starts Move itself when Record only arms', async () => {
+    for (let s = 0; s < 4; s++) {
+        bloom.pad(0, s); await bloom.run(20); bloom.pad(0, s, false);
+        bloom.button(CC.SHIFT); bloom.step(s); bloom.step(s, false); bloom.button(CC.SHIFT);
+    }
+    await bloom.run(50);
     b.move.selected = 3;
     b.controls.length = 0; b.midi.length = 0;
     bloom.button(CC.SHIFT); bloom.button(CC.REC); bloom.button(CC.SHIFT);

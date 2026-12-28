@@ -5,6 +5,12 @@ import { loadBloom, CC } from './harness.mjs';
 const bloom = await loadBloom({ tempo: 480, settings: { mode: 0, bass: true, chordCh: 2, bassCh: 1, sound: 0 } });
 const { b } = bloom;
 
+const saveStep = async (s, row, col) => {
+    bloom.pad(row, col); await bloom.run(30); bloom.pad(row, col, false);
+    bloom.button(CC.SHIFT); bloom.step(s); bloom.step(s, false); bloom.button(CC.SHIFT);
+    await bloom.run(30);
+};
+
 test('selects the chord track when tracks are on MIDI In Auto', async () => {
     await bloom.run(800);
     assert.equal(b.move.selected, 2);
@@ -32,10 +38,12 @@ test('hammering pads never leaves a note hanging', async () => {
     assert.deepEqual(bloom.hanging(), []);
 });
 
-test('Capture writes a progression to steps 1-4', async () => {
-    bloom.button(CC.CAPTURE); await bloom.run(1500);
-    bloom.button(CC.SHIFT); bloom.button(CC.DELETE); bloom.button(CC.DELETE, false); bloom.button(CC.SHIFT);  // all notes off stops the preview
-    await bloom.run(50);
+test('Shift+Step saves chords to steps 1-4', async () => {
+    await saveStep(0, 0, 0);
+    await saveStep(1, 0, 3);
+    await saveStep(2, 0, 4);
+    await saveStep(3, 1, 5);
+    await bloom.run(1500);
     const saved = JSON.parse(Object.entries(b.files).find(([k]) => k.includes('/set-'))[1]).mems;
     assert.equal(saved.filter(Boolean).length, 4);
 });
@@ -73,18 +81,16 @@ test('Record lays chords on the chord track, then bass on the bass track', async
     assert.ok(b.spoken.includes('RECORDED, CHORDS T3 + BASS T2'));
 });
 
-test('Play locks the progression to Move\'s clock and toggles', async () => {
-    await bloom.run(200);   // a press right after Bloom's own Play press would be taken for its echo
+test('Play toggles Move\'s session transport without playing saved steps', async () => {
+    await bloom.run(200);
     b.controls.length = 0; b.midi.length = 0;
-    bloom.button(CC.PLAY); await bloom.run(600);
+    bloom.button(CC.PLAY); await bloom.run(400);
     assert.ok(b.controls.includes(85), 'Move started');
     assert.equal(b.move.playing, true);
-    const firstChord = b.midi.find(m => m.on && m.note >= 48);
-    assert.ok(firstChord, 'chords play');
-    assert.ok(firstChord.t - b.move.startedAt < 80, 'first chord lands on Move\'s first beat');
-    bloom.button(CC.PLAY); await bloom.run(100);
+    assert.equal(b.midi.filter(m => m.on).length, 0, 'Bloom does not auto-play saved steps on Play');
+    bloom.button(CC.PLAY); await bloom.run(200);
     assert.equal(b.move.playing, false);
-    await bloom.run(300);
+    await bloom.run(200);
     assert.deepEqual(bloom.hanging(), []);
 });
 

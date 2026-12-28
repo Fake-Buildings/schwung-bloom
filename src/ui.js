@@ -13,13 +13,13 @@
 import { setLED, setButtonLED, decodeDelta, isNoiseMessage, invalidateLedCache } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { announce } from '/data/UserData/schwung/shared/screen_reader.mjs';
 import {
-    NAMES, QUAL, EXT, MAJOR, scaleFor, padChord, makeProgression, renderChord, varyChord,
+    NAMES, QUAL, EXT, MAJOR, scaleFor, padChord, renderChord, varyChord,
     smoothVoicing, voicingLabel,
     STRUM_DIRS, STRUM_MOVES, STRUM_CURVES, STRUM_RAMPS,
     HARMONIES, VOICINGS, OCTAVES, applyVoicing, stackOctaves,
     orderStrumNotes, curveOffset, rampFactor,
     SUB_MODES, SLASH_MODES, applySub, slashBassPc,
-    EUCL_TIMINGS, DEFAULT_EUCL_LANES, euclidPattern
+    EUCL_TIMINGS, EUCL_NOTE_MODES, DEFAULT_EUCL_LANES, euclidPattern
 } from './chords.mjs';
 
 const SUB_PAD = 15, SLASH_PAD = 7;
@@ -50,11 +50,15 @@ const COL = {
 };
 
 const LAYER_COL = {
-    none: 120,   // white
-    shift: 127,  // red
-    copy: 15,    // blue
-    mute: 4,     // yellow / amber
-    sample: 3    // green
+    none: 120,    // white
+    shift: 127,   // red
+    copy: 5,      // orange
+    mute: 4,      // yellow
+    sample: 3,    // green
+    capture: 15,  // blue
+    loop: 17,     // indigo
+    del: 19,      // violet
+    undo: 18      // pink
 };
 
 /*
@@ -148,19 +152,20 @@ const st = {
     player: null,               // a run (see newRun) plus waiting/linked/startBy for Play
     clock: undefined,           // {beat, at} from the DSP; null when it doesn't answer
     playingSince: 0, recAt: 0,  // when Move started; when Bloom last pressed Move's Record
-    range: null,                // {a, b}: steps the progression plays, null for all
-    loopHeld: false, loopPicks: [],
+    range: null,                // kept in file schema for compatibility (unused)
     sel: null,                  // pick-then-strike: {pad, pc, q} of the picked chord
     armNotes: [],               // what the strum row plays once the pads are let go: the last chord, or the picked one
     bounce: null,               // recording onto Move tracks, see tickBounce
     liveTake: null,             // a live take being recorded, see tickLive
     heldStep: -1, movePlaying: false, homeTrack: -1,
-    shift: false, copy: false, sample: false, del: false,
+    shift: false, copy: false, mute: false, sample: false, capture: false, loop: false,
+    del: false, undoHeld: false,
+    euclLane: 0,                // selected Euclidean lane (0..7) edited on Sample layer
     subDown: false, subOn: false, subStick: false, subPick: 0,
     slashDown: false, slashOn: false, slashStick: false, slashStep: 0, slashPick: 0,
     chordLoop: null,
     mems: new Array(16).fill(null), undo: [], memsAt: 0, setId: '',
-    takes: [], stepTakes: [],   // earlier versions, for turning the wheel back
+    stepTakes: [],              // earlier versions per step, for turning the wheel back
     toast: null,                // {title, value, until}
     knobAcc: new Array(40).fill(0),   // detents towards the next value, per page knob
     menu: null,                 // {at, shown, used}: Menu held; the knob map shows after a moment
@@ -174,7 +179,6 @@ const st = {
     usbOut: [], usbLive: new Set(),         // the same for the USB-A port
     plusMinus: null,            // {dir, at, fired}: a -/+ press on a held step, for long press
     navStep: -1,
-    mute: false,
     repaintAt: [],              // when to draw every light again, after Move drew its own
     trackHeld: -1, trackPressed: false,  // a track button held in Bloom, and whether Move has been sent its press
     select: { target: -1, tries: 0, at: 0 },
@@ -227,7 +231,11 @@ function normalizeEucl(rawEucl) {
         const events = clamp(l.events != null ? Math.round(Number(l.events)) : def.events, 0, steps);
         const rot = clamp(l.rot != null ? Math.round(Number(l.rot)) : def.rot, 0, steps - 1);
         const timing = clamp(l.timing != null ? Math.round(Number(l.timing)) : def.timing, 0, EUCL_TIMINGS.length - 1);
-        return { steps, events, rot, timing };
+        const dir = clamp(l.dir != null ? Math.round(Number(l.dir)) : def.dir, 0, STRUM_DIRS.length - 1);
+        const noteMode = clamp(l.noteMode != null ? Math.round(Number(l.noteMode)) : def.noteMode, 0, EUCL_NOTE_MODES.length - 1);
+        const prob = clamp(l.prob != null && Number.isFinite(Number(l.prob)) ? Math.round(Number(l.prob)) : def.prob, 0, 100);
+        const swing = clamp(l.swing != null ? Math.round(Number(l.swing)) : def.swing, 0, SWINGS.length - 1);
+        return { steps, events, rot, timing, dir, noteMode, prob, swing };
     });
 }
 
@@ -362,8 +370,8 @@ function loadMems() {
     st.setId = currentSetId();
     const saved = readJson(STATE_DIR + '/set-' + st.setId + '.json');
     st.mems = new Array(16).fill(null);
-    st.undo = []; st.takes = []; st.stepTakes = [];
-    st.range = saved && saved.range && saved.range.a >= 0 && saved.range.b < 16 ? saved.range : null;
+    st.undo = []; st.stepTakes = [];
+    st.range = null;
     if (saved && Array.isArray(saved.mems)) saved.mems.slice(0, 16).forEach((m, i) => { if (m && Array.isArray(m.notes)) st.mems[i] = repairMem(m); });
 }
 
@@ -379,10 +387,10 @@ function repairMem(m) {
     return fixed;
 }
 
-function saveMems() { st.memsAt = 0; writeJson(STATE_DIR + '/set-' + st.setId + '.json', { mems: st.mems, range: st.range }); }
+function saveMems() { st.memsAt = 0; writeJson(STATE_DIR + '/set-' + st.setId + '.json', { mems: st.mems, range: null }); }
 
 function editMems(fn) {
-    st.undo.push({ mems: st.mems.slice(), range: st.range });
+    st.undo.push({ mems: st.mems.slice(), range: null });
     if (st.undo.length > 30) st.undo.shift();
     fn();
     st.memsAt = Date.now();
@@ -391,15 +399,9 @@ function editMems(fn) {
 
 function memOrder() { return st.mems.map((m, i) => (m ? i : -1)).filter(i => i >= 0); }
 
-/* The steps the progression plays: every saved step, or those in the Loop range. */
-function playOrder() {
-    const all = memOrder();
-    if (!st.range) return all;
-    const inRange = all.filter(s => s >= st.range.a && s <= st.range.b);
-    return inRange.length ? inRange : all;
-}
+function playOrder() { return memOrder(); }
 
-function inRange(s) { return !st.range || (s >= st.range.a && s <= st.range.b); }
+function inRange() { return true; }
 
 /* ---------- routing to Move tracks ---------- */
 
@@ -611,7 +613,7 @@ function perfFor(m) {
         loopChord: own('loopChord') ?? cfg.loopChord,
         subMode: own('subMode') ?? cfg.subMode,
         slashMode: own('slashMode') ?? cfg.slashMode,
-        eucl: m && Array.isArray(m.eucl) && m.eucl.length === 4 ? normalizeEucl(m.eucl) : cfg.eucl
+        eucl: m && Array.isArray(m.eucl) && m.eucl.length > 0 ? normalizeEucl(m.eucl) : cfg.eucl
     };
 }
 
@@ -786,17 +788,113 @@ function stopArp() {
     st.arp = null;
 }
 
-function euclidLaneNotes(ordered, laneIdx, moveIdx) {
-    const N = ordered.length;
+function euclidOrderedNotes(stacked, laneCfg, seedVal, altDown = false) {
+    const dirRandIdx = STRUM_DIRS.length - 1;
+    const baseDir = laneCfg.dir ?? 0;
+    const dirIdx = baseDir === dirRandIdx
+        ? pickOther(dirRandIdx, -1)
+        : clamp(baseDir, 0, STRUM_DIRS.length - 1);
+    const seed = (stacked[0] || 0) * 131 + seedVal * 31 + stacked.length * 7;
+    const seq = orderStrumNotes(stacked, dirIdx, 0, seed, dirIdx === 2 ? altDown : dirIdx === 1);
+    return seq.length ? seq : stacked;
+}
+
+function euclidBaseChord(notes, perf, voicingCtx) {
+    const spreadRandIdx = VOICINGS.length - 1;
+    const spreadIdx = perf.spread === spreadRandIdx
+        ? (st.lastRandSpread = pickOther(spreadRandIdx, st.lastRandSpread))
+        : perf.spread;
+    const octIdx = perf.octaves ?? cfg.octaves;
+    const voiced = applyVoicing(notes, spreadIdx, voicingCtx);
+    const stacked = stackOctaves(voiced, octIdx);
+    const sortedAsc = [...stacked].sort((x, y) => x - y);
+    const rootPc = voicingCtx && voicingCtx.pc != null ? pcOf(voicingCtx.pc) : (sortedAsc.length ? pcOf(sortedAsc[0]) : 0);
+    const rootNote = sortedAsc.find(n => pcOf(n) === rootPc) ?? sortedAsc[0] ?? 60;
+    return { stacked, sortedAsc, rootNote, spreadIdx, octIdx };
+}
+
+function euclidHitNotes(l, lc, sortedAsc, rootNote, laneIdx) {
+    const ord = l.notes;
+    const N = ord.length;
     if (!N) return [];
-    if (moveIdx === 1) return ordered.slice(); // ROUND: every lane walks the full chord
-    if (moveIdx === 2) { // WINDOW: sliding 2-note slice
-        if (N === 1) return [ordered[0]];
-        return [ordered[laneIdx % N], ordered[(laneIdx + 1) % N]];
+    const mode = clamp(lc.noteMode ?? 0, 0, EUCL_NOTE_MODES.length - 1);
+    const unique = arr => [...new Set(arr.map(n => clamp(n, 0, 127)))];
+    const voiceBase = ord[laneIdx % N];
+    const voice = clamp(laneIdx >= N ? voiceBase + 12 : voiceBase, 0, 127);
+
+    switch (mode) {
+        case 0: return [voice];                                               // VOICE
+        case 1: return [clamp(voice - 12, 0, 127)];                           // VOICE -1 OCT
+        case 2: return [clamp(voice + 12, 0, 127)];                           // VOICE +1 OCT
+        case 3: return [clamp(rootNote, 0, 127)];                             // ROOT
+        case 4: return [sortedAsc[0]];                                        // LOWEST
+        case 5: return [sortedAsc[sortedAsc.length - 1]];                     // HIGHEST
+        case 6: {                                                             // ROUND
+            const n = ord[l.noteIdx % N];
+            l.noteIdx = (l.noteIdx + 1) % N;
+            return [n];
+        }
+        case 7: {                                                             // ROUND -1 OCT
+            const n = clamp(ord[l.noteIdx % N] - 12, 0, 127);
+            l.noteIdx = (l.noteIdx + 1) % N;
+            return [n];
+        }
+        case 8: {                                                             // ROUND +1 OCT
+            const n = clamp(ord[l.noteIdx % N] + 12, 0, 127);
+            l.noteIdx = (l.noteIdx + 1) % N;
+            return [n];
+        }
+        case 9: {                                                             // WINDOW 2
+            const w = unique([ord[laneIdx % N], ord[(laneIdx + 1) % N]]);
+            const n = w[l.noteIdx % w.length];
+            l.noteIdx = (l.noteIdx + 1) % w.length;
+            return [n];
+        }
+        case 10: {                                                            // WINDOW 3
+            const w = unique([ord[laneIdx % N], ord[(laneIdx + 1) % N], ord[(laneIdx + 2) % N]]);
+            const n = w[l.noteIdx % w.length];
+            l.noteIdx = (l.noteIdx + 1) % w.length;
+            return [n];
+        }
+        case 11: {                                                            // PING PONG
+            if (N === 1) return [ord[0]];
+            const idx = clamp(l.noteIdx, 0, N - 1);
+            const n = ord[idx];
+            if (idx >= N - 1) l.ppDir = -1;
+            else if (idx <= 0) l.ppDir = 1;
+            l.noteIdx = clamp(idx + (l.ppDir || 1), 0, N - 1);
+            return [n];
+        }
+        case 12: {                                                            // LEAP (every other tone)
+            const n = ord[l.noteIdx % N];
+            l.noteIdx = (l.noteIdx + 2) % N;
+            return [n];
+        }
+        case 13: {                                                            // CALL/RESP (voice <-> root)
+            const n = (l.noteIdx++ % 2 === 0) ? voice : clamp(rootNote, 0, 127);
+            return [n];
+        }
+        case 14: return unique(sortedAsc);                                    // FULL CHORD
+        case 15: {                                                            // SHELL (root + 3rd + 7th/top)
+            if (sortedAsc.length <= 2) return unique(sortedAsc);
+            return unique([sortedAsc[0], sortedAsc[1], sortedAsc[sortedAsc.length - 1]]);
+        }
+        case 16: return unique([ord[laneIdx % N], ord[(laneIdx + 1) % N]]);   // DYAD
+        case 17: return unique([voice, clamp(voice + 12, 0, 127)]);           // OCT PAIR
+        case 18: return [ord[Math.floor(Math.random() * N)]];                 // RANDOM
+        case 19: {                                                            // WALK (±1 step)
+            const stepDir = Math.random() < 0.5 ? -1 : 1;
+            l.noteIdx = ((l.noteIdx + stepDir) % N + N) % N;
+            return [ord[l.noteIdx]];
+        }
+        case 20: {                                                            // DRIFT (mostly stay, occasional ±1)
+            const r = Math.random();
+            if (r < 0.15) l.noteIdx = ((l.noteIdx - 1) % N + N) % N;
+            else if (r > 0.85) l.noteIdx = (l.noteIdx + 1) % N;
+            return [ord[l.noteIdx % N]];
+        }
+        default: return [voice];
     }
-    // NORMAL: dedicated chord voice per lane
-    const base = ordered[laneIdx % N];
-    return [laneIdx >= N ? Math.min(127, base + 12) : base];
 }
 
 function euclidStepMs(laneCfg, perf) {
@@ -807,9 +905,10 @@ function euclidStepMs(laneCfg, perf) {
     return Math.max(20, stepMs(perf) * factor);
 }
 
-function buildEuclidLaneState(laneCfg, ordered, laneIdx, moveIdx, now, prevLane = null) {
+function buildEuclidLaneState(laneCfg, stacked, seedVal, laneIdx, now, prevLane = null) {
     const pattern = euclidPattern(laneCfg.steps, laneCfg.events, laneCfg.rot);
-    const notes = euclidLaneNotes(ordered, laneIdx, moveIdx);
+    const altDown = prevLane ? !!prevLane.altDown : false;
+    const notes = euclidOrderedNotes(stacked, laneCfg, seedVal, altDown);
     if (prevLane) {
         return {
             ...prevLane,
@@ -828,7 +927,9 @@ function buildEuclidLaneState(laneCfg, ordered, laneIdx, moveIdx, now, prevLane 
         events: laneCfg.events,
         step: 0,
         ev: 0,
-        noteIdx: moveIdx === 1 ? laneIdx : 0,
+        noteIdx: laneCfg.noteMode >= 6 && laneCfg.noteMode <= 8 ? laneIdx : 0,
+        ppDir: 1,
+        altDown: false,
         k: 0,
         next: now,
         on: [],
@@ -839,16 +940,18 @@ function buildEuclidLaneState(laneCfg, ordered, laneIdx, moveIdx, now, prevLane 
 function startEuclid(pad, notes, vel, ch, perf, voicingCtx = null) {
     stopArp();
     const now = Date.now();
-    const resolved = resolveArpParams(notes, perf, false, voicingCtx);
-    const moveIdx = perf.strumMove ?? cfg.strumMove;
+    const bc = euclidBaseChord(notes, perf, voicingCtx);
+    const seedVal = perf.strumSeed ?? cfg.strumSeed;
     const euclCfg = cloneEucl(perf.eucl || cfg.eucl);
     const resetBeats = perf.beats != null ? perf.beats : cfg.beats;
-    const lanes = euclCfg.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, moveIdx, now));
+    const lanes = euclCfg.map((lc, li) => buildEuclidLaneState(lc, bc.stacked, seedVal, li, now));
     st.arp = {
         kind: 'euclid',
-        pad, base: notes, notes: resolved.notes, ch, vel, perf, voicingCtx,
-        spreadIdx: resolved.spreadIdx, octIdx: resolved.octIdx, dirIdx: resolved.dirIdx,
-        curveIdx: resolved.curveIdx, rampIdx: resolved.rampIdx, moveIdx,
+        pad, base: notes, notes: bc.sortedAsc, stacked: bc.stacked, sortedAsc: bc.sortedAsc, rootNote: bc.rootNote,
+        ch, vel, perf, voicingCtx,
+        spreadIdx: bc.spreadIdx, octIdx: bc.octIdx,
+        curveIdx: perf.strumCurve ?? cfg.strumCurve,
+        rampIdx: perf.strumRamp ?? cfg.strumRamp,
         euclCfg, resetBeats,
         lanes,
         resetAt: resetBeats > 0 ? now + resetBeats * beatMs() : 0
@@ -870,13 +973,13 @@ function tickEuclid(a) {
         });
         a.resetAt = now + resetBeats * beatMs();
     }
-    const sw = SWINGS[a.perf.swing ?? cfg.swing] / 100;
     const gate = clamp(a.perf.gate != null ? a.perf.gate : cfg.gate, 0.1, 0.98);
-    const prob = a.perf.prob != null ? a.perf.prob : cfg.prob;
     const euclCfg = a.euclCfg || cfg.eucl;
+    const seedVal = a.perf.strumSeed ?? cfg.strumSeed;
     for (let li = 0; li < a.lanes.length; li++) {
         const l = a.lanes[li];
         const lc = euclCfg[li];
+        if (!lc) continue;
         if (l.on.length && l.offAt && now >= l.offAt) {
             l.on.forEach(n => noteOff(a.ch, n));
             l.on = [];
@@ -884,20 +987,26 @@ function tickEuclid(a) {
         }
         if (now < l.next) continue;
         const baseStep = euclidStepMs(lc, a.perf);
+        const sw = SWINGS[clamp(lc.swing ?? 0, 0, SWINGS.length - 1)] / 100;
         const stepLen = 2 * baseStep * (l.k++ % 2 ? 1 - sw : sw);
         const hit = l.pattern[l.step % l.pattern.length];
+        const prob = lc.prob != null ? lc.prob : 100;
         if (hit && l.notes.length && passesProb(prob)) {
             if (l.on.length) { l.on.forEach(n => noteOff(a.ch, n)); l.on = []; }
-            const note = l.notes[l.noteIdx % l.notes.length];
-            l.noteIdx = (l.noteIdx + 1) % l.notes.length;
+            const hitNotes = euclidHitNotes(l, lc, a.sortedAsc || l.notes, a.rootNote ?? l.notes[0], li);
+            if (lc.dir === 2 && l.ev === 0 && l.step === 0) {
+                l.altDown = !l.altDown;
+                l.notes = euclidOrderedNotes(a.stacked || a.sortedAsc, lc, seedVal, l.altDown);
+            }
             const totalEv = Math.max(1, l.events);
             const evIdx = l.ev % totalEv;
             const curveBoost = a.curveIdx === 0 || totalEv <= 1
                 ? 1
                 : clamp(0.75 + 0.5 * (curveOffset(evIdx + 1, totalEv + 1, 1, a.curveIdx) - curveOffset(evIdx, totalEv + 1, 1, a.curveIdx)) * totalEv, 0.6, 1.3);
             const ramped = a.vel * rampFactor(evIdx, totalEv, a.rampIdx) * curveBoost;
-            noteOn(a.ch, note, feelVel(ramped, a.perf));
-            l.on = [note];
+            const vel = feelVel(ramped, a.perf);
+            for (const n of hitNotes) noteOn(a.ch, n, vel);
+            l.on = hitNotes;
             l.offAt = now + Math.max(15, stepLen * gate);
             l.ev = (l.ev + 1) % totalEv;
         }
@@ -1242,7 +1351,14 @@ function setStep(s, m, title, value) {
 }
 
 function stepDown(s, vel) {
-    if (st.loopHeld) { st.loopPicks.push(s); st.dirty = true; return; }
+    if (st.sample) {
+        if (s % 2 === 0) {
+            st.euclLane = s >> 1;
+            st.toast = null;
+            st.dirty = true;
+        }
+        return;
+    }
     if (st.del) {
         if (st.mems[s]) { editMems(() => { st.mems[s] = null; }); toast('CLEARED', 'STEP ' + (s + 1)); }
         return;
@@ -1264,6 +1380,7 @@ function stepDown(s, vel) {
 }
 
 function stepUp(s) {
+    if (st.sample && st.heldStep !== s) return;
     if (st.heldStep === s) { st.heldStep = -1; st.dirty = true; ownVolumeKnob(false); }
     releaseChord(32 + s);
 }
@@ -1290,42 +1407,6 @@ function plainStep(s) {
     setStep(s, renderChord(plain), 'STEP ' + (s + 1) + ': PLAIN');
 }
 
-/* Wheel with nothing held: a new take on every chord, voice-led from one to the next. */
-function turnAll(dir) {
-    const order = playOrder();
-    if (!order.length) return false;
-    if (dir > 0) {
-        st.takes.push(st.mems.slice());
-        if (st.takes.length > 40) st.takes.shift();
-        editMems(() => {
-            let prev = null;
-            for (const s of order) { st.mems[s] = varyChord(st.mems[s], st.keyRoot, prev); prev = st.mems[s].notes; }
-        });
-    } else if (st.takes.length) {
-        const back = st.takes.pop();
-        editMems(() => { st.mems = back; });
-    } else { toast('ALL CHORDS', 'FIRST TAKE'); return true; }
-    toast('ALL CHORDS: TAKE ' + (st.takes.length + 1), order.map(s => st.mems[s].name).join(' '));
-    return true;
-}
-
-function generate(n) {
-    const prog = makeProgression(st.keyRoot, st.scale, n);
-    let prev = null;
-    const mems = prog.map(c => {
-        const m = { pc: c.pc, q: c.q, baseQ: c.q, ext: [], oct: 0, voicing: 0, open: false, bassDeg: 0 };
-        m.voicing = smoothVoicing(m, prev);
-        const r = renderChord(m);
-        prev = r.notes;
-        return r;
-    });
-    editMems(() => { for (let s = 0; s < n; s++) st.mems[s] = mems[s] || null; });
-    st.takes = []; st.stepTakes = [];
-    stopHeld();
-    st.range = { a: 0, b: n - 1 };
-    startPreview();
-    toast('NEW: ' + keyLabel(), mems.map(m => m.name).join(' '));
-}
 
 function stepOctave(s, dir) {
     const m = st.mems[s];
@@ -1364,7 +1445,7 @@ function tickPlusMinus() {
 function navigate(dir) {
     if (st.heldStep >= 0) { turnStep(st.heldStep, dir); return; }
     const order = playOrder();
-    if (!order.length) { toast('PROGRESSION', 'CAPTURE OR SAVE CHORDS'); return; }
+    if (!order.length) { toast('PROGRESSION', 'SAVE CHORDS TO STEPS'); return; }
     const p = st.player;
     if (p && !p.waiting) { jumpRun(p, dir); return; }
     let i = order.indexOf(st.navStep);
@@ -1500,7 +1581,7 @@ function jumpRun(r, dir) {
 }
 
 function startPlayer(opts) {
-    if (!memOrder().length) { toast('PROGRESSION', 'CAPTURE OR SAVE CHORDS'); return false; }
+    if (!memOrder().length) { toast('PROGRESSION', 'SAVE CHORDS TO STEPS'); return false; }
     if (st.rootPad === PLAYER_PAD) stopHeld();
     st.player = newRun(opts);
     return true;
@@ -1512,54 +1593,21 @@ function stopPlayer(why) {
     if (why) toast('PROGRESSION', why);
 }
 
-/* Bloom alone, with Move stopped: from now. With Move playing: from its next bar. */
-function startPreview() {
-    const b = clockBeat();
-    if (st.movePlaying && b >= 0) return startPlayer({ clock: true, origin: Math.ceil(b / st.beatsPerBar) * st.beatsPerBar });
-    return startPlayer({ origin: Date.now() });
-}
-
 /*
- * Play: start Move and the progression together from the Loop range's first step, or stop
- * everything, including Capture's preview. Shift+Play: the same with every step, ignoring the Loop range.
+ * Play: toggle Move's current session transport so you can trial chords over a beat or melody.
  */
-function playButton(whole) {
-    if (st.movePlaying || st.player) {
-        if (st.movePlaying) { pressButton(CC_PLAY); if (!st.clock) st.movePlaying = false; }
+function playButton() {
+    if (st.movePlaying) {
+        pressButton(CC_PLAY);
+        if (!st.clock) st.movePlaying = false;
         stopPlayer();
+        toast('MOVE', 'STOPPED');
         return;
     }
-    if (!startPlayer({ linked: true, whole, waiting: true, startBy: Date.now() + 1500 })) return;
+    if (st.player) stopPlayer();
     pressButton(CC_PLAY);
     if (!st.clock) st.movePlaying = true;
-    toast(whole ? 'WHOLE PROGRESSION' : 'PLAY', st.range && !whole ? 'STEPS ' + (st.range.a + 1) + ' TO ' + (st.range.b + 1) : memOrder().length + ' CHORDS');
-}
-
-/* Loop released: the steps tapped while it was held become the range; none means all steps. */
-function loopReleased() {
-    const picks = st.loopPicks;
-    st.loopHeld = false; st.loopPicks = [];
-    if (picks.length) {
-        st.range = { a: Math.min(...picks), b: Math.max(...picks) };
-        toast('LOOP', st.range.a === st.range.b ? 'STEP ' + (st.range.a + 1) : 'STEPS ' + (st.range.a + 1) + ' TO ' + (st.range.b + 1));
-    } else {
-        st.range = null;
-        toast('LOOP', 'ALL STEPS');
-    }
-    st.memsAt = Date.now();
-    const p = st.player;
-    if (p) startRangeOnBar(p);
-}
-
-/* The new Loop range starts on the next bar, like a clip launch; a press just after a bar line counts as on it. */
-function startRangeOnBar(p) {
-    const pos = runPos(p);
-    if (pos < 0) return;
-    const bar = st.beatsPerBar;
-    const next = Math.max(0, Math.ceil((pos - 0.25) / bar) * bar);
-    p.origin += p.clock ? next : next * beatMs();
-    p.cur = null;
-    p.offBeat = -1;
+    toast('MOVE', 'PLAYING');
 }
 
 /*
@@ -1619,14 +1667,14 @@ function tickPlayer() {
 /* Input is ignored while recording, so releases of anything held now would never arrive. */
 function letGoForRecording() {
     if (st.heldStep >= 0) { st.heldStep = -1; ownVolumeKnob(false); }
-    st.del = false; st.loopHeld = false; st.loopPicks = []; st.mute = false; st.copy = false; st.sample = false;
+    st.del = false; st.undoHeld = false; st.mute = false; st.copy = false; st.sample = false; st.capture = false; st.loop = false;
     st.typesDown = []; st.heldTypes = [];
     if (st.trackHeld >= 0) trackUp(st.trackHeld);
 }
 
 function startBounce() {
     const order = playOrder();
-    if (!order.length) { toast('RECORD', 'CAPTURE OR SAVE CHORDS'); return; }
+    if (!order.length) { toast('RECORD', 'SAVE CHORDS TO STEPS'); return; }
     letGoForRecording();
     st.player = null;
     stopHeld();
@@ -2054,35 +2102,66 @@ function cycle(options, cur, dir) {
  */
 const SHIFT_KNOB_NAMES = ['HARMONY', 'SWING', 'SEED', 'STEP LENGTH', 'GATE', 'STRUM MOVEMENT', 'PROBABILITY', ''];
 const COPY_KNOB_NAMES = ['LOOP CHORD', 'SUB MODE', 'SLASH BASS', '', '', '', '', ''];
-const MUTE_KNOB_NAMES = ['L1 STEPS', 'L2 STEPS', 'L3 STEPS', 'L4 STEPS', 'L1 EVENTS', 'L2 EVENTS', 'L3 EVENTS', 'L4 EVENTS'];
-const SAMPLE_KNOB_NAMES = ['L1 ROTATE', 'L2 ROTATE', 'L3 ROTATE', 'L4 ROTATE', 'L1 TIMING', 'L2 TIMING', 'L3 TIMING', 'L4 TIMING'];
+const MUTE_KNOB_NAMES = ['', '', '', '', '', '', '', ''];
+const SAMPLE_KNOB_NAMES = ['STEPS', 'EVENTS', 'ROTATE', 'TIMING', 'DIRECTION', 'NOTE MODE', 'PROBABILITY', 'SWING'];
+const CAPTURE_KNOB_NAMES = ['', '', '', '', '', '', '', ''];
+const LOOP_KNOB_NAMES = ['', '', '', '', '', '', '', ''];
 const SCALE_CHOICES = ['MAJOR', 'MINOR', 'DORIAN', 'MIXOLYDIAN', 'LYDIAN', 'PHRYGIAN', 'LOCRIAN', 'HARMONIC MINOR', 'MELODIC MINOR', 'HARMONIC MAJOR'];
+const SHORT_EUCL_NOTE_MODES = [
+    'VOICE', 'VOI -1O', 'VOI +1O', 'ROOT', 'LOWEST', 'HIGHEST',
+    'ROUND', 'RND -1O', 'RND +1O', 'WIN 2', 'WIN 3', 'PINGPNG',
+    'LEAP', 'CALLRSP', 'CHORD', 'SHELL', 'DYAD', 'OCTPAIR',
+    'RANDOM', 'WALK', 'DRIFT'
+];
 
 const activeStep = () => (st.heldStep >= 0 && st.mems[st.heldStep] ? st.mems[st.heldStep] : null);
 const activePerf = (m = activeStep()) => perfFor(m);
 
-const freeKnob = k =>
-    (st.shift && !SHIFT_KNOB_NAMES[k]) ||
-    (!st.shift && st.copy && !COPY_KNOB_NAMES[k]) ||
-    (!st.shift && !st.copy && st.mute && !MUTE_KNOB_NAMES[k]) ||
-    (!st.shift && !st.copy && !st.mute && st.sample && !SAMPLE_KNOB_NAMES[k]);
+function activeLayer() {
+    if (st.shift) return 'shift';
+    if (st.copy) return 'copy';
+    if (st.mute) return 'mute';
+    if (st.sample) return 'sample';
+    if (st.capture) return 'capture';
+    if (st.loop) return 'loop';
+    return 'none';
+}
+
+const LAYER_KNOB_NAMES = {
+    none: KNOB_NAMES,
+    shift: SHIFT_KNOB_NAMES,
+    copy: COPY_KNOB_NAMES,
+    mute: MUTE_KNOB_NAMES,
+    sample: SAMPLE_KNOB_NAMES,
+    capture: CAPTURE_KNOB_NAMES,
+    loop: LOOP_KNOB_NAMES
+};
+
+function euclUnmappedGlobal(k, m = activeStep()) {
+    const layer = activeLayer();
+    if (!isEuclidMode(perfFor(m))) return false;
+    if (layer === 'none' && k === 2) return true;
+    if (layer === 'shift' && (k === 1 || k === 5 || k === 6)) return true;
+    return false;
+}
+
+const freeKnob = (k, m = activeStep()) => !LAYER_KNOB_NAMES[activeLayer()][k] || euclUnmappedGlobal(k, m);
 const gateLabel = g => Math.round(g * 100) + '%';
 const swingLabel = (sw = activePerf().swing) => (sw ? SWINGS[sw] + '%' : 'OFF');
 const chordRowsLabel = () => NAMES[pcOf(padInfo(0, 0).pc)] + (st.turn ? '' : ' (KEY)');
 
 function knobTitle(k) {
-    if (st.shift) return SHIFT_KNOB_NAMES[k];
-    if (st.copy) return COPY_KNOB_NAMES[k];
-    if (st.mute) return MUTE_KNOB_NAMES[k];
-    if (st.sample) return SAMPLE_KNOB_NAMES[k];
-    return KNOB_NAMES[k];
+    const base = LAYER_KNOB_NAMES[activeLayer()][k];
+    if (activeLayer() === 'sample') return 'L' + (st.euclLane + 1) + ' ' + base;
+    return base;
 }
 
 function knobValue(k, m = activeStep()) {
-    if (st.shift) return shiftValue(k, m);
-    if (st.copy) return copyValue(k, m);
-    if (st.mute) return muteValue(k, m);
-    if (st.sample) return sampleValue(k, m);
+    const layer = activeLayer();
+    if (layer === 'shift') return shiftValue(k, m);
+    if (layer === 'copy') return copyValue(k, m);
+    if (layer === 'sample') return sampleValue(k, m);
+    if (layer === 'mute' || layer === 'capture' || layer === 'loop') return '';
     const g = perfFor(m);
     switch (k) {
         case 0: return MODES[g.mode];
@@ -2111,14 +2190,19 @@ function shiftValue(k, m = activeStep()) {
     return '';
 }
 
-function muteValue(k, m = activeStep()) {
-    const lane = perfFor(m).eucl[k & 3];
-    return k < 4 ? lane.steps + ' ST' : (lane.events === 0 ? 'OFF' : lane.events + '/' + lane.steps);
-}
-
 function sampleValue(k, m = activeStep()) {
-    const lane = perfFor(m).eucl[k & 3];
-    return k < 4 ? 'ROT ' + lane.rot : EUCL_TIMINGS[lane.timing][0];
+    const lane = perfFor(m).eucl[st.euclLane] || DEFAULT_EUCL_LANES[st.euclLane];
+    switch (k) {
+        case 0: return lane.steps + ' ST';
+        case 1: return lane.events === 0 ? 'OFF' : lane.events + '/' + lane.steps;
+        case 2: return 'ROT ' + lane.rot;
+        case 3: return EUCL_TIMINGS[lane.timing][0];
+        case 4: return STRUM_DIRS[lane.dir ?? 0];
+        case 5: return EUCL_NOTE_MODES[lane.noteMode ?? 0];
+        case 6: return (lane.prob ?? 100) + '%';
+        case 7: return swingLabel(lane.swing ?? 0);
+    }
+    return '';
 }
 
 function copyValue(k, m = activeStep()) {
@@ -2131,18 +2215,24 @@ function copyValue(k, m = activeStep()) {
     return '';
 }
 
-/* The Menu / held-step map: the eight knobs of the active layer, short enough for two columns. */
+/* The Menu / held-step / Sample map: the eight knobs of the active layer, short enough for two columns. */
 function knobMap(m = activeStep()) {
+    const layer = activeLayer();
     const g = perfFor(m);
-    if (st.shift) {
+    const eucl = isEuclidMode(g);
+    if (layer === 'shift') {
         return [
-            [('HRM ' + HARMONIES[g.harmony]).slice(0, 10), g.harmony !== 0], ['SWING ' + swingLabel(g.swing), g.swing !== 0],
-            ['SEED #' + g.strumSeed, g.strumSeed !== 1], [beatsLabel(memBeats(m)), !!(m && m.beats != null)],
-            ['GATE ' + gateLabel(g.gate), g.gate !== 1], [('MOV ' + STRUM_MOVES[g.strumMove]).slice(0, 10), g.strumMove !== 0],
-            ['PROB ' + g.prob + '%', g.prob !== 100], ['---', false]
+            [('HRM ' + HARMONIES[g.harmony]).slice(0, 10), g.harmony !== 0],
+            eucl ? ['---', false] : ['SWING ' + swingLabel(g.swing), g.swing !== 0],
+            ['SEED #' + g.strumSeed, g.strumSeed !== 1],
+            [beatsLabel(memBeats(m)), !!(m && m.beats != null)],
+            ['GATE ' + gateLabel(g.gate), g.gate !== 1],
+            eucl ? ['---', false] : [('MOV ' + STRUM_MOVES[g.strumMove]).slice(0, 10), g.strumMove !== 0],
+            eucl ? ['---', false] : ['PROB ' + g.prob + '%', g.prob !== 100],
+            ['---', false]
         ];
     }
-    if (st.copy) {
+    if (layer === 'copy') {
         return [
             ['LOOP ' + (g.loopChord ? 'ON' : 'OFF'), !!g.loopChord],
             [('SUB ' + SUB_MODES[g.subMode]).slice(0, 10), g.subMode !== 0],
@@ -2150,21 +2240,26 @@ function knobMap(m = activeStep()) {
             ['---', false], ['---', false], ['---', false], ['---', false], ['---', false]
         ];
     }
-    if (st.mute) {
+    if (layer === 'sample') {
+        const l = g.eucl[st.euclLane] || DEFAULT_EUCL_LANES[st.euclLane];
+        const def = DEFAULT_EUCL_LANES[st.euclLane];
         return [
-            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' STP ' + l.steps, l.steps !== DEFAULT_EUCL_LANES[i].steps]),
-            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' EV ' + l.events, l.events !== DEFAULT_EUCL_LANES[i].events])
+            ['STP ' + l.steps, l.steps !== def.steps],
+            [l.events === 0 ? 'EV OFF' : 'EV ' + l.events + '/' + l.steps, l.events !== def.events],
+            ['ROT ' + l.rot, l.rot !== def.rot],
+            ['TM ' + EUCL_TIMINGS[l.timing][0], l.timing !== def.timing],
+            [('DIR ' + STRUM_DIRS[l.dir ?? 0]).slice(0, 10), (l.dir ?? 0) !== 0],
+            [(SHORT_EUCL_NOTE_MODES[l.noteMode ?? 0] || 'VOICE').slice(0, 10), (l.noteMode ?? 0) !== 0],
+            ['PRB ' + (l.prob ?? 100) + '%', (l.prob ?? 100) !== 100],
+            ['SWG ' + swingLabel(l.swing ?? 0), (l.swing ?? 0) !== 0]
         ];
     }
-    if (st.sample) {
-        return [
-            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' ROT ' + l.rot, l.rot !== DEFAULT_EUCL_LANES[i].rot]),
-            ...g.eucl.map((l, i) => ['L' + (i + 1) + ' ' + EUCL_TIMINGS[l.timing][0], l.timing !== DEFAULT_EUCL_LANES[i].timing])
-        ];
+    if (layer === 'mute' || layer === 'capture' || layer === 'loop') {
+        return Array.from({ length: 8 }, () => ['---', false]);
     }
     return [
         [SHORT_MODES[g.mode], false], ['SPD ' + speedLabel(g), false],
-        [('DIR ' + STRUM_DIRS[g.strumDir]).slice(0, 10), g.strumDir !== 0], [octavesLabel(g), g.octaves !== 0],
+        eucl ? ['---', false] : [('DIR ' + STRUM_DIRS[g.strumDir]).slice(0, 10), g.strumDir !== 0], [octavesLabel(g), g.octaves !== 0],
         [voicingLabelOf(g).slice(0, 10), g.spread !== 0], [('CRV ' + STRUM_CURVES[g.strumCurve]).slice(0, 10), g.strumCurve !== 0],
         [('RMP ' + STRUM_RAMPS[g.strumRamp]).slice(0, 10), g.strumRamp !== 0], ['FEEL ' + g.feel, g.feel !== 0]
     ];
@@ -2174,10 +2269,10 @@ function knob(k, delta) {
     if (st.menu) st.menu.used = true;
     if (freeKnob(k)) return;
     if (st.heldStep >= 0 && st.mems[st.heldStep]) { stepKnob(st.heldStep, k, delta); return; }
-    if (st.shift) shiftKnob(k, delta);
-    else if (st.copy) copyKnob(k, delta);
-    else if (st.mute) muteKnob(k, delta);
-    else if (st.sample) sampleKnob(k, delta);
+    const layer = activeLayer();
+    if (layer === 'shift') shiftKnob(k, delta);
+    else if (layer === 'copy') copyKnob(k, delta);
+    else if (layer === 'sample') sampleKnob(k, delta);
     else playKnob(k, delta);
 }
 
@@ -2222,28 +2317,33 @@ function shiftKnob(k, delta) {
     toast(knobTitle(k), knobValue(k));
 }
 
-function muteKnob(k, delta) {
-    const dir = knobSteps(24 + k, delta, 2);
-    if (!dir) { toast(knobTitle(k), knobValue(k)); return; }
-    const l = cfg.eucl[k & 3];
-    if (k < 4) {
+function applyEuclKnob(l, k, dir) {
+    if (k === 0) {
         l.steps = clamp(l.steps + dir, 1, 16);
         if (l.events > l.steps) l.events = l.steps;
         if (l.rot >= l.steps) l.rot = l.steps - 1;
-    } else {
+    } else if (k === 1) {
         l.events = clamp(l.events + dir, 0, l.steps);
+    } else if (k === 2) {
+        l.rot = ((l.rot + dir) % l.steps + l.steps) % l.steps;
+    } else if (k === 3) {
+        l.timing = clamp(l.timing + dir, 0, EUCL_TIMINGS.length - 1);
+    } else if (k === 4) {
+        l.dir = clamp((l.dir ?? 0) + dir, 0, STRUM_DIRS.length - 1);
+    } else if (k === 5) {
+        l.noteMode = clamp((l.noteMode ?? 0) + dir, 0, EUCL_NOTE_MODES.length - 1);
+    } else if (k === 6) {
+        l.prob = clamp((l.prob ?? 100) + dir * 5, 0, 100);
+    } else if (k === 7) {
+        l.swing = clamp((l.swing ?? 0) + dir, 0, SWINGS.length - 1);
     }
-    if (st.arp && st.arp.kind === 'euclid') refreshArp();
-    cfg.dirtyAt = Date.now();
-    toast(knobTitle(k), knobValue(k));
 }
 
 function sampleKnob(k, delta) {
     const dir = knobSteps(32 + k, delta, 2);
     if (!dir) { toast(knobTitle(k), knobValue(k)); return; }
-    const l = cfg.eucl[k & 3];
-    if (k < 4) l.rot = ((l.rot + dir) % l.steps + l.steps) % l.steps;
-    else l.timing = clamp(l.timing + dir, 0, EUCL_TIMINGS.length - 1);
+    const l = cfg.eucl[st.euclLane];
+    applyEuclKnob(l, k, dir);
     if (st.arp && st.arp.kind === 'euclid') refreshArp();
     cfg.dirtyAt = Date.now();
     toast(knobTitle(k), knobValue(k));
@@ -2410,11 +2510,20 @@ function refreshArp(overridePerf = null) {
     a.curveIdx = resolved.curveIdx;
     a.rampIdx = resolved.rampIdx;
     if (a.kind === 'euclid') {
-        a.moveIdx = a.perf.strumMove ?? cfg.strumMove;
+        const bc = euclidBaseChord(a.base, a.perf, a.voicingCtx);
+        const seedVal = a.perf.strumSeed ?? cfg.strumSeed;
+        a.stacked = bc.stacked;
+        a.sortedAsc = bc.sortedAsc;
+        a.rootNote = bc.rootNote;
+        a.notes = bc.sortedAsc;
+        a.spreadIdx = bc.spreadIdx;
+        a.octIdx = bc.octIdx;
+        a.curveIdx = a.perf.strumCurve ?? cfg.strumCurve;
+        a.rampIdx = a.perf.strumRamp ?? cfg.strumRamp;
         a.euclCfg = cloneEucl(overridePerf ? overridePerf.eucl : cfg.eucl);
         a.resetBeats = overridePerf ? (overridePerf.beats || 0) : cfg.beats;
         const now = Date.now();
-        a.lanes = a.euclCfg.map((lc, li) => buildEuclidLaneState(lc, resolved.notes, li, a.moveIdx, now, a.lanes[li]));
+        a.lanes = a.euclCfg.map((lc, li) => buildEuclidLaneState(lc, bc.stacked, seedVal, li, now, a.lanes[li]));
     }
 }
 
@@ -2519,25 +2628,11 @@ function stepKnob(s, k, delta) {
         if (k === 0) { next.loopChord = !p.loopChord; replay = true; }
         else if (k === 1) { next.subMode = clamp(p.subMode + dir, 0, SUB_MODES.length - 1); replay = true; }
         else if (k === 2) { next.slashMode = clamp(p.slashMode + dir, 0, SLASH_MODES.length - 1); replay = true; }
-    } else if (st.mute) {
-        const dir = knobSteps(24 + k, delta, 2);
-        if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
-        next.eucl = cloneEucl(p.eucl);
-        const l = next.eucl[k & 3];
-        if (k < 4) {
-            l.steps = clamp(l.steps + dir, 1, 16);
-            if (l.events > l.steps) l.events = l.steps;
-            if (l.rot >= l.steps) l.rot = l.steps - 1;
-        } else {
-            l.events = clamp(l.events + dir, 0, l.steps);
-        }
     } else if (st.sample) {
         const dir = knobSteps(32 + k, delta, 2);
         if (!dir) { toast(knobTitle(k), knobValue(k, m)); return; }
-        next.eucl = cloneEucl(p.eucl);
-        const l = next.eucl[k & 3];
-        if (k < 4) l.rot = ((l.rot + dir) % l.steps + l.steps) % l.steps;
-        else l.timing = clamp(l.timing + dir, 0, EUCL_TIMINGS.length - 1);
+        next.eucl = normalizeEucl(p.eucl);
+        applyEuclKnob(next.eucl[st.euclLane], k, dir);
     } else {
         if (k === 1 && !usesRate(p)) {
             next.strumMs = clamp(p.strumMs + delta * (p.strumMs >= 150 ? 5 : 2), 5, 500);
@@ -2570,7 +2665,6 @@ function wheel(dir) {
         replayHeld();
         return;
     }
-    if (turnAll(dir)) return;
     st.voicing = clamp(st.voicing + dir, -4, 6);
     toast('INVERSION', signed(st.voicing));
 }
@@ -2656,28 +2750,33 @@ function modPadColor(id) {
 function typeColor(col) { return modPadColor(col); }
 function modColor(col) { return modPadColor(8 + col); }
 
+const blinkOn = () => Math.floor(Date.now() / 220) % 2 === 0;
+
 function stepColor(s) {
-    if (st.loopHeld) {
-        if (st.loopPicks.includes(s)) return COL.white;
-        return st.mems[s] ? (inRange(s) ? COL.mem : COL.memSlot) : COL.off;
+    if (st.sample) {
+        if (s % 2 === 1) return COL.off;
+        const laneIdx = s >> 1;
+        const lane = activePerf().eucl[laneIdx];
+        const base = lane && lane.events > 0 ? LAYER_COL.shift : COL.white;
+        if (laneIdx === st.euclLane) return blinkOn() ? base : COL.off;
+        return base;
     }
     if (playingStep() === s) return COL.memOn;
-    if (st.mems[s]) return inRange(s) ? COL.mem : COL.memSlot;
+    if (st.mems[s]) return COL.mem;
     return st.shift ? COL.memSlot : COL.off;
 }
 
-function activeLayerColor() {
-    if (st.shift) return LAYER_COL.shift;
-    if (st.copy) return LAYER_COL.copy;
-    if (st.mute) return LAYER_COL.mute;
-    if (st.sample) return LAYER_COL.sample;
-    return LAYER_COL.none;
+function activeKnobColor() {
+    if (st.del) return LAYER_COL.del;
+    if (st.undoHeld) return LAYER_COL.undo;
+    return LAYER_COL[activeLayer()];
 }
 
 function toggleLayer(name) {
     const on = !st[name];
-    st.shift = false; st.copy = false; st.mute = false; st.sample = false;
+    st.shift = false; st.copy = false; st.mute = false; st.sample = false; st.capture = false; st.loop = false;
     st[name] = on;
+    if (name === 'sample' && on) st.toast = null;
     st.dirty = true;
 }
 
@@ -2698,18 +2797,22 @@ function updateLeds() {
         ledShown[i] = c;
         sent++;
     }
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_LOOP, st.range || st.loopHeld ? COL.loop : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_PLAY, st.player && !st.player.waiting ? COL.held : COL.off);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_PLAY, st.movePlaying ? COL.held : COL.off);
     for (let t = 0; t < 4 && sent < LEDS_PER_TICK; t++)
         sent += buttonLed(CC_TRACK1 - t, t === st.trackHeld ? COL.white : t === cfg.chordCh ? COL.maj : cfg.bass && !bassOnChords() && t === cfg.bassCh ? COL.min : COL.off);
     if (sent < LEDS_PER_TICK) sent += buttonLed(CC_MENU, st.settings || (st.menu && st.menu.shown) ? COL.white : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SHIFT, st.shift ? LAYER_COL.shift : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_COPY, st.copy ? LAYER_COL.copy : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_MUTE, st.mute ? LAYER_COL.mute : COL.off);
-    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SAMPLE, st.sample ? LAYER_COL.sample : COL.off);
-    const layerColor = activeLayerColor();
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SHIFT, st.shift ? LAYER_COL.shift : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_COPY, st.copy ? LAYER_COL.copy : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_MUTE, st.mute ? LAYER_COL.mute : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_SAMPLE, st.sample ? LAYER_COL.sample : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_CAPTURE, st.capture ? LAYER_COL.capture : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_LOOP, st.loop ? LAYER_COL.loop : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_DELETE, st.del ? LAYER_COL.del : COL.white);
+    if (sent < LEDS_PER_TICK) sent += buttonLed(CC_UNDO, st.undoHeld ? LAYER_COL.undo : COL.white);
+    const knobColor = activeKnobColor();
+    const ignoreFree = st.del || st.undoHeld;
     for (let k = 0; k < 8 && sent < LEDS_PER_TICK; k++) {
-        sent += buttonLed(CC_KNOB1 + k, freeKnob(k) ? COL.off : layerColor);
+        sent += buttonLed(CC_KNOB1 + k, !ignoreFree && freeKnob(k) ? COL.off : knobColor);
     }
     if (sent < LEDS_PER_TICK) sent += buttonLed(CC_REC, st.bounce || st.liveTake ? COL.rec : COL.off);
 }
@@ -2745,28 +2848,45 @@ function drawSequence(y) {
  */
 function drawStep(s) {
     const m = st.mems[s];
+    const active = activeLayer();
     fill_rect(0, 0, 128, 11, 1);
-    const layer = st.shift ? ': SHIFT' : st.copy ? ': COPY' : st.mute ? ': MUTE' : st.sample ? ': SAMPLE' : '  ' + m.name;
+    const layer = active === 'none'
+        ? '  ' + m.name
+        : (active === 'sample' ? ': LANE ' + (st.euclLane + 1) : ': ' + active.toUpperCase());
     print(2, 2, 'STEP ' + (s + 1) + layer, 0);
     knobMap(m).forEach(([text, own], k) => {
         const x = k % 2 ? 66 : 0, y = 13 + Math.floor(k / 2) * 10;
         if (own) { fill_rect(x, y - 1, text_width(text) + 3, 10, 1); print(x + 1, y, text, 0); }
         else print(x + 1, y, text, 1);
     });
-    print(0, 55, voicingLabel(m), 1);
-    if (st.shift || st.copy || st.mute || st.sample) print(128 - text_width(m.name), 55, m.name, 1);
+    if (active === 'sample') {
+        const lane = perfFor(m).eucl[st.euclLane];
+        print(0, 55, lane && lane.events > 0 ? 'ACTIVE' : 'EMPTY', 1);
+    } else {
+        print(0, 55, voicingLabel(m), 1);
+    }
+    if (active !== 'none') print(128 - text_width(m.name), 55, m.name, 1);
 }
 
 function drawKnobMap() {
+    const active = activeLayer();
     fill_rect(0, 0, 128, 11, 1);
-    const title = st.shift ? 'SHIFT + KNOBS' : st.copy ? 'COPY + KNOBS' : st.mute ? 'MUTE + KNOBS' : st.sample ? 'SAMPLE + KNOBS' : 'KNOBS';
+    const title = active === 'none'
+        ? 'KNOBS'
+        : (active === 'sample' ? 'SAMPLE: LANE ' + (st.euclLane + 1) : active.toUpperCase() + ' + KNOBS');
     print(2, 2, title, 0);
     knobMap().forEach(([text, own], k) => {
         const x = k % 2 ? 66 : 0, y = 13 + Math.floor(k / 2) * 10;
         if (own) { fill_rect(x, y - 1, text_width(text) + 3, 10, 1); print(x + 1, y, text, 0); }
         else print(x + 1, y, text, 1);
     });
-    print(0, 55, st.shift || st.copy || st.mute || st.sample ? 'TAP MENU: SETTINGS' : 'SHIFT/COPY/MUTE/SMP', 1);
+    if (active === 'sample') {
+        const lane = activePerf().eucl[st.euclLane];
+        const status = lane && lane.events > 0 ? 'ACTIVE (' + lane.events + '/' + lane.steps + ')' : 'EMPTY (OFF)';
+        print(0, 55, status, 1);
+        return;
+    }
+    print(0, 55, active !== 'none' ? 'TAP MENU: SETTINGS' : '6 SHIFT LAYERS READY', 1);
 }
 
 function drawSettings() {
@@ -2810,6 +2930,7 @@ function draw() {
 
     if (st.heldStep >= 0 && st.mems[st.heldStep]) { drawStep(st.heldStep); return; }
     if (st.menu && st.menu.shown) { drawKnobMap(); return; }
+    if (st.sample && !st.settings) { drawKnobMap(); return; }
     if (st.toast && Date.now() < st.toast.until) {
         fill_rect(0, 0, 128, 11, 1);
         print(2, 2, st.toast.title, 0);
@@ -2844,7 +2965,6 @@ function draw() {
     if (held) { print(0, 54, voicingLabel(held), 1); return; }
     if (st.shift) { print(0, 54, 'SAVE TO STEP', 1); return; }
     if (st.del) { print(0, 54, 'CLEAR STEP', 1); return; }
-    if (st.loopHeld) { print(0, 54, 'TAP FIRST + LAST STEP', 1); return; }
     if (memOrder().length) { drawSequence(55); return; }
 }
 
@@ -2928,10 +3048,13 @@ globalThis.onMidiMessageInternal = function (data) {
     if (d1 === CC_SHIFT) { if (press) toggleLayer('shift'); }
     else if (d1 === CC_COPY) { if (press) toggleLayer('copy'); }
     else if (d1 === CC_SAMPLE) { if (press) toggleLayer('sample'); }
-    else if (d1 === CC_DELETE && press && st.shift) panic();
+    else if (d1 === CC_CAPTURE) { if (press) toggleLayer('capture'); }
+    else if (d1 === CC_LOOP) { if (press) toggleLayer('loop'); }
+    else if (d1 === CC_DELETE && press && st.shift) { st.del = true; st.dirty = true; panic(); }
     else if (d1 === CC_DELETE) { st.del = press; st.dirty = true; }
-    else if (d1 === CC_UNDO && press && st.shift) { pressButton(CC_UNDO); toast('MOVE', 'UNDO'); }
-    else if (d1 === CC_UNDO && press) undo();
+    else if (d1 === CC_UNDO && press && st.shift) { st.undoHeld = true; st.dirty = true; pressButton(CC_UNDO); toast('MOVE', 'UNDO'); }
+    else if (d1 === CC_UNDO && press) { st.undoHeld = true; st.dirty = true; undo(); }
+    else if (d1 === CC_UNDO) { st.undoHeld = false; st.dirty = true; }
     else if (d1 === CC_MUTE) { if (press) toggleLayer('mute'); }
     else if (d1 >= CC_TRACK1 - 3 && d1 <= CC_TRACK1) { if (press) trackDown(CC_TRACK1 - d1); else trackUp(CC_TRACK1 - d1); }
     else if (d1 === CC_VOLUME && st.trackHeld >= 0) trackVolume();
@@ -2939,10 +3062,8 @@ globalThis.onMidiMessageInternal = function (data) {
     else if (d1 === CC_MENU) { if (st.menu && !st.menu.shown && !st.menu.used) toggleSettings(); st.menu = null; st.dirty = true; }
     else if (d1 === CC_BACK && press && st.shift) exitBloom();
     else if (d1 === CC_BACK && press && st.settings) toggleSettings();
-    else if (d1 === CC_LOOP) { if (press) { st.loopHeld = true; st.loopPicks = []; st.dirty = true; } else if (st.loopHeld) loopReleased(); }
     else if (d1 === CC_PLAY && press && st.liveTake) stopLive();
-    else if (d1 === CC_PLAY && press) playButton(st.shift);
-    else if (d1 === CC_CAPTURE && press) generate(st.shift ? 8 : 4);
+    else if (d1 === CC_PLAY && press) playButton();
     else if (d1 === CC_REC && press) { if (st.liveTake) stopLive(); else if (st.shift) startBounce(); else startLive(); }
     else if (d1 === CC_LEFT || d1 === CC_RIGHT) { if (press) navigate(d1 === CC_RIGHT ? 1 : -1); else navigateUp(); }
     else if (d1 === CC_UP || d1 === CC_DOWN) { if (press) plusMinusDown(d1 === CC_UP ? 1 : -1); else plusMinusUp(); }

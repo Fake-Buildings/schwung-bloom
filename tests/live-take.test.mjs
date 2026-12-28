@@ -5,16 +5,14 @@ import { loadBloom, CC } from './harness.mjs';
 const bloom = await loadBloom({ tempo: 480, settings: { mode: 0, bass: false, chordCh: 2, sound: 0 } });
 const { b } = bloom;
 
-test('Play right after opening starts the progression even when Schwung says Move is playing', async () => {
+test('Play right after opening starts Move even when Schwung says Move is playing', async () => {
     b.move.infoPlaying = 1;
-    bloom.button(CC.CAPTURE); await bloom.run(50);
-    bloom.button(CC.PLAY); await bloom.run(50);
     b.controls.length = 0; b.midi.length = 0;
-    bloom.button(CC.PLAY); await bloom.run(500);
+    bloom.button(CC.PLAY); await bloom.run(300);
     assert.ok(b.controls.includes(85), 'pressed Move\'s Play');
     assert.equal(b.move.playing, true);
-    assert.ok(b.midi.some(m => m.on), 'the progression plays');
-    bloom.button(CC.PLAY); await bloom.run(300);
+    assert.equal(b.midi.filter(m => m.on).length, 0, 'does not auto-play Bloom steps');
+    bloom.button(CC.PLAY); await bloom.run(200);
     assert.equal(b.move.playing, false);
     delete b.move.infoPlaying;
 });

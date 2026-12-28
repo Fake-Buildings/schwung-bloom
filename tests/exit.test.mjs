@@ -59,9 +59,9 @@ test('Shift + Back does not exit while bouncing a recording', async () => {
     let exits = 0;
     globalThis.host_exit_module = () => { exits++; };
     try {
-        bloom.button(CC.CAPTURE, true);
-        bloom.button(CC.CAPTURE, false);
+        bloom.pad(0, 0); await bloom.run(30); bloom.pad(0, 0, false);
         bloom.button(CC.SHIFT, true);
+        bloom.step(0); bloom.step(0, false);
         bloom.button(CC.REC, true);
         bloom.button(CC.REC, false);
         await bloom.run(50);

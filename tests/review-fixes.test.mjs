@@ -5,7 +5,6 @@ import { voicingLabel } from '../src/chords.mjs';
 
 const bloom = await loadBloom({ tempo: 480, settings: { mode: 0, bass: false, chordCh: 2, sound: 0 } });
 const { b } = bloom;
-const tap = async (cc, ms = 30) => { bloom.button(cc); bloom.button(cc, false); await bloom.run(ms); };
 const save = async s => { bloom.pad(0, 0); await bloom.run(30); bloom.pad(0, 0, false); bloom.button(CC.SHIFT); bloom.step(s); bloom.step(s, false); bloom.button(CC.SHIFT); await bloom.run(50); };
 
 test('Delete + track button does not leave Delete stuck', async () => {
@@ -18,14 +17,14 @@ test('Delete + track button does not leave Delete stuck', async () => {
     assert.deepEqual(ctrl, [119, 41], 'Delete held first, then the track');
 });
 
-test('Capture keeps steps past the ones it writes and loops just its chords', async () => {
+test('Play toggles Move transport cleanly without touching saved steps', async () => {
     await save(5);
-    await tap(CC.CAPTURE, 50);
-    await tap(CC.PLAY, 300);   // stop the preview
     b.spoken.length = 0;
-    bloom.button(CC.PLAY); await bloom.run(100);
-    assert.ok(b.spoken.some(s => /STEPS 1 TO 4/.test(s)), b.spoken.join(' / '));
-    bloom.button(CC.PLAY); await bloom.run(300);
+    bloom.button(CC.PLAY); await bloom.run(250);
+    assert.equal(b.move.playing, true);
+    assert.match(bloom.text(), /MOVE|PLAYING/);
+    bloom.button(CC.PLAY); await bloom.run(250);
+    assert.equal(b.move.playing, false);
     bloom.step(5); await bloom.run(50);
     assert.match(bloom.text(), /STEP 6/, 'step 6 still saved');
     bloom.step(5, false); await bloom.run(100);
