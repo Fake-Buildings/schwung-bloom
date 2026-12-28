@@ -93,5 +93,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Bloom web host running at http://${HOST}:${PORT}`);
+  console.log(`POLLEN web host running at http://${HOST}:${PORT}`);
 });

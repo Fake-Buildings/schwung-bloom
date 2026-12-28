@@ -1,13 +1,13 @@
 {
-    "id": "bloom",
-    "name": "Bloom",
-    "description": "Orchid-style chord instrument. Key-aware major and minor chord pads, strum plate, chord colours and voicings on the wheel, one-button progression ideas, per-step performance (strum, arp, pulse, gate, volume), and Record lays chords and bass onto your Move tracks.",
-    "author": "bondobd",
+    "id": "pollen",
+    "name": "POLLEN",
+    "description": "Orchid-style chord instrument and 8-lane Euclidean sequencer for Ableton Move. Features per-lane Euclidean editing on Sample (odd steps pick Lanes 1-8; knobs edit Steps, Events, Rotate, Timing, Direction, 21 Note Modes, Probability, and Swing), white-backlit controls with ROYGBIV + Pink toggle shift layers and matching knob LEDs, per-mode knob presets, full Shift+Step playback snapshots with all-layer held-step editing, 1/32 & 1/32T arp rates, and direct Move session Play. Forked from Bloom by Ben Dalton (bondobd/schwung-bloom).",
+    "author": "Fake-Buildings",
     "component_type": "overtake",
     "subcategory": "sequencer",
-    "tags": ["chord", "generative", "bass", "polyphonic"],
-    "github_repo": "bondobd/schwung-bloom",
+    "tags": ["chord", "euclidean", "generative", "bass", "polyphonic"],
+    "github_repo": "Fake-Buildings/schwung-pollen",
     "default_branch": "main",
-    "asset_name": "bloom-module.tar.gz",
+    "asset_name": "pollen-module.tar.gz",
     "min_host_version": "1.7.3"
 }

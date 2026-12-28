@@ -26,7 +26,7 @@ export async function loadBloom({ noInfo = false, unknownTransport = false, recA
             '/data/UserData/schwung/active_set.txt': SET_ID + '\nSet 1\n',
             [`/data/UserData/UserLibrary/Sets/${SET_ID}/Set 1/Song.abl`]:
                 inputModes.map(m => `{"midiInputMode": ${m === 'auto' ? '"auto"' : '[' + m + ']'}}`).join(','),
-            '/data/UserData/schwung/config/bloom/settings.json': JSON.stringify({ v: 3, ...settings }),
+            '/data/UserData/schwung/config/pollen/settings.json': JSON.stringify({ v: 3, ...settings }),
             '/data/UserData/settings/Settings.json': JSON.stringify({ isUsingCountIn: countIn })
         }
     };

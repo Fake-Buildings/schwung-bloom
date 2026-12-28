@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build dist/bloom-module.tar.gz, the archive Schwung Manager installs.
+# Build dist/pollen-module.tar.gz, the archive Schwung Manager installs.
 #
 # Schwung reloads ui.js every time a module opens but keeps the modules it imports
 # cached until Move restarts, so chords.mjs ships under a name that changes with
 # its contents. An update then takes effect without a restart.
 set -e
 cd "$(dirname "$0")/.."
-ID=bloom
+ID=pollen
 OUT=dist/$ID
 rm -rf dist
 mkdir -p "$OUT"

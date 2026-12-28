@@ -121,7 +121,7 @@ const host = createBloomHost({
     audioStatus.textContent = state === 'running' ? 'Audio ready' : 'Click any pad or button to start audio';
   },
   onExit() {
-    if (audioStatus) audioStatus.textContent = 'Shift+Back pressed — would close Bloom on Move';
+    if (audioStatus) audioStatus.textContent = 'Shift+Back pressed — would close POLLEN on Move';
   }
 });
 

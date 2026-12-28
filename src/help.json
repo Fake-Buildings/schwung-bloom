@@ -1,10 +1,10 @@
 {
-    "title": "Bloom",
+    "title": "POLLEN",
     "children": [
         {
             "title": "Overview",
             "lines": [
-                "Bloom is a chord",
+                "POLLEN is a chord",
                 "instrument. It plays",
                 "Move's own tracks:",
                 "chords on Track 3,",
@@ -213,7 +213,7 @@
                 "",
                 "Key and scale are",
                 "in Settings (* on",
-                "screen when Bloom",
+                "screen when POLLEN",
                 "overrides the Set)."
             ]
         },
@@ -261,7 +261,7 @@
                 "notes off.",
                 "",
                 "Shift+Back: close",
-                "Bloom."
+                "POLLEN."
             ]
         },
         {
@@ -270,7 +270,7 @@
                 "Tracks on MIDI In",
                 "Auto only hear the",
                 "selected track, so",
-                "Bloom selects the",
+                "POLLEN selects the",
                 "chord track for you.",
                 "",
                 "For live bass on its",

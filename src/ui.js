@@ -1,11 +1,12 @@
 /*
- * Bloom: an Orchid-style chord instrument for Ableton Move (Schwung overtake module).
+ * POLLEN: an Orchid-style chord instrument and 8-lane Euclidean sequencer for Ableton Move
+ * (Schwung overtake module). Forked from Bloom by Ben Dalton (bondobd/schwung-bloom).
  *
  * Chords go to Move Track 3 and the optional bass to Track 2 by default (Track 1 is
  * drums in a new Set), injected on cable 2 so Move's own instruments play them.
  * Routing follows each track's MIDI In setting (Shift+Track button on Move): a track on
  * a fixed channel gets that channel; a track on Auto only hears MIDI while selected, so
- * Bloom selects the chord track by pressing its Track button for you.
+ * POLLEN selects the chord track by pressing its Track button for you.
  *
  * The controls are documented once, in README.md (and on the device in help.json).
  */
@@ -34,7 +35,7 @@ const OUT_PER_TICK = 6;
 const LONG_PRESS_MS = 450;
 const BIG_FONT = '/data/UserData/schwung/host/fonts/tamzen-20.png';
 const DEFAULT_FONT = '/data/UserData/schwung/host/font.png';
-const STATE_DIR = '/data/UserData/schwung/config/bloom';
+const STATE_DIR = '/data/UserData/schwung/config/pollen';
 const ACTIVE_SET = '/data/UserData/schwung/active_set.txt';
 const SETS_DIR = '/data/UserData/UserLibrary/Sets';
 const CC_TRACK1 = 43;          // Track buttons are CC 43 (Track 1) down to CC 40 (Track 4)
@@ -203,7 +204,7 @@ function writeJson(path, obj) {
         if (typeof host_write_file !== 'function') return;
         if (typeof host_ensure_dir === 'function') host_ensure_dir(STATE_DIR);
         host_write_file(path, JSON.stringify(obj));
-    } catch (e) { console.log('bloom: save failed ' + e); }
+    } catch (e) { console.log('pollen: save failed ' + e); }
 }
 
 function migrateOldMode(mode) {
@@ -1796,7 +1797,7 @@ function armedOnly(r, now) {
 }
 
 function startRunning(r) {
-    console.log('bloom: Record only armed Move; starting it with Play and recording from a bar');
+    console.log('pollen: Record only armed Move; starting it with Play and recording from a bar');
     pressButton(CC_REC);
     pressButton(CC_PLAY);
     r.started = Date.now();
@@ -1817,7 +1818,7 @@ function bounceOrigin(b) {
     if (!b.countIn) return 0;
     const gap = (b.clockAt - b.recAt) / beatMs();
     const inClock = gap < st.beatsPerBar / 2;
-    console.log('bloom: count-in ' + (inClock ? 'is' : 'is not') + ' in Move\'s clock (' + gap.toFixed(2) + ' beats after Record)');
+    console.log('pollen: count-in ' + (inClock ? 'is' : 'is not') + ' in Move\'s clock (' + gap.toFixed(2) + ' beats after Record)');
     return inClock ? st.beatsPerBar : 0;
 }
 
@@ -1846,7 +1847,7 @@ function tickBounce() {
             startRunning(b);
             b.stage = 'running';
         } else if (!st.clock && st.movePlaying && now - (st.playingSince || now) > (b.countIn ? bar : 0) + 600) {
-            console.log('bloom: no clock from Move, recording on Bloom\'s own timing');
+            console.log('pollen: no clock from Move, recording on POLLEN\'s own timing');
             b.run = newRun({ origin: (st.playingSince || now) + (b.countIn ? st.beatsPerBar * beatMs() : 0), once: true });
             b.stage = 'play';
         } else if (now > b.deadline) endBounce('RECORD', 'MOVE DID NOT START');
@@ -2046,7 +2047,7 @@ function showBassSetup() {
     const t = cfg.bassCh + 1, c = cfg.chordCh + 1;
     showCard('T' + t + ' NEEDS A CHANNEL', [
         'Live bass: T' + c + ' for now.',
-        'Leave Bloom, hold',
+        'Leave POLLEN, hold',
         'Shift + Track ' + t + ',',
         'set MIDI In to ' + t + '.',
         'Record works anyway.'
@@ -2403,8 +2404,8 @@ const SETTINGS = [
 
 function settingValue(i) {
     switch (i) {
-        case 0: return NAMES[st.keyRoot] + (st.keyOwn ? ' (BLOOM)' : ' (SET)');
-        case 1: return st.scaleName + (st.keyOwn ? ' (BLOOM)' : ' (SET)');
+        case 0: return NAMES[st.keyRoot] + (st.keyOwn ? ' (POLLEN)' : ' (SET)');
+        case 1: return st.scaleName + (st.keyOwn ? ' (POLLEN)' : ' (SET)');
         case 2: return 'T' + (cfg.chordCh + 1);
         case 3: return !cfg.bass ? 'OFF' : (bassOnChords() ? 'CHORD TRACK' : 'T' + (cfg.bassCh + 1));
         case 4: return OUTS[cfg.out];
@@ -2983,7 +2984,7 @@ globalThis.init = function () {
     readInputModes();
     requestSelect();
     st.dirty = true;
-    console.log('bloom: init, set ' + st.setId + ', ' + st.mems.filter(Boolean).length + ' memories');
+    console.log('pollen: init, set ' + st.setId + ', ' + st.mems.filter(Boolean).length + ' memories');
 };
 
 globalThis.tick = function () {
